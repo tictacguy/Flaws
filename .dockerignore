@@ -1,0 +1,10 @@
+videos/
+remotion/
+github-unwrapped/
+assets/logos/
+flaws-remotion/node_modules/
+**/__pycache__/
+**/*.pyc
+.git/
+*.webm
+*.mp4

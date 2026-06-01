@@ -1,0 +1,52 @@
+# ── Cloned repos not needed for the pipeline ─────────────────────────────────
+remotion/
+github-unwrapped/
+assets/logos/
+
+# ── Generated video output ────────────────────────────────────────────────────
+videos/
+
+# ── Remotion runtime files (generated per-run, not source) ───────────────────
+flaws-remotion/public/recording.mp4
+flaws-remotion/public/recording.webm
+flaws-remotion/public/recording_raw.webm
+flaws-remotion/public/voiceover.mp3
+flaws-remotion/public/outro_sfx.mp3
+flaws-remotion/public/thumbnail.jpg
+flaws-remotion/public/meme_*.png
+flaws-remotion/public/asset_*.jpg
+flaws-remotion/public/asset_*.png
+flaws-remotion/public/site_clip_*
+flaws-remotion/out/
+
+# ── Node modules ──────────────────────────────────────────────────────────────
+node_modules/
+flaws-remotion/node_modules/
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# ── Secrets ───────────────────────────────────────────────────────────────────
+.env
+
+# ── macOS ─────────────────────────────────────────────────────────────────────
+.DS_Store
+**/.DS_Store
+
+# ── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+
+# ── Temp files ───────────────────────────────────────────────────────────────
+*.webm
+*.mp4
+*.mp3
+*.wav

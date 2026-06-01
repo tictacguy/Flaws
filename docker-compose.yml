@@ -1,0 +1,12 @@
+services:
+  toolswhisper:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./videos:/app/videos
+      - ./flaws-remotion/public:/app/flaws-remotion/public
+    # Chromium needs these for headless
+    shm_size: '2gb'
+    environment:
+      - DISPLAY=:99
