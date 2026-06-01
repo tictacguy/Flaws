@@ -171,12 +171,19 @@ async def callback_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 ]]),
             )
 
-        # Send copy as plain text (easy to select on mobile)
+        # Send copy as code block (tap once to copy on mobile) + copy button
         if copy_path and os.path.exists(copy_path):
             with open(copy_path) as cf:
                 _md = cf.read()
             _cap = _md.split("## Caption")[-1].strip() if "## Caption" in _md else _md
-            await ctx.bot.send_message(chat_id=chat_id, text="Post caption - tap & hold to copy:" + chr(10) + chr(10) + _cap[:1000])
+            _hook = _md.split("## Hook")[-1].split("## Caption")[0].strip().lstrip(">").strip() if "## Hook" in _md else ""
+            _text = ("*Hook:*" + chr(10) + chr(96) + _hook + chr(96) + chr(10) + chr(10) + "*Caption (tap to copy):*" + chr(10) + chr(96) + _cap[:800] + chr(96)) if _hook else ("*Caption (tap to copy):*" + chr(10) + chr(96) + _cap[:900] + chr(96))
+            await ctx.bot.send_message(
+                chat_id=chat_id,
+                text=_text,
+                parse_mode="Markdown",
+            )
+
 
 
         # Update status to done
@@ -269,14 +276,17 @@ def _run_pipeline(product: dict, progress_cb) -> tuple[str, str, str]:
     REMOTION_PUBLIC = os.path.abspath(os.path.join(os.path.dirname(__file__), "flaws-remotion", "public"))
     STATIC_DIR = os.path.join(os.path.dirname(__file__), "flaws", "static")
     HOOK_BANK = [
-        "Non capisco perché nessuno ne parli",
-        "Questo tool è pericolosamente sottovalutato",
-        "Ho testato 23 software, questo è l'unico che uso",
-        "Se lavori al pc guarda questo",
-        "Nessuno ti dirà mai di questo tool",
-        "Stavo perdendo ore ogni giorno finché non ho trovato questo",
-        "Il tool che i professionisti non vogliono che tu conosca",
-        "Salvalo prima che lo tolgano",
+        "I do not understand why nobody talks about this",
+        "This tool is dangerously underrated",
+        "I tested 23 tools, this is the only one I still use",
+        "If you work on a pc watch this",
+        "Nobody will ever tell you about this tool",
+        "I was wasting hours every day until I found this",
+        "The tool professionals do not want you to know about",
+        "This saved me 10 hours a week",
+        "Save it before they remove it",
+        "This just changed how I work",
+        "You are still doing this manually??",
     ]
     COPY_PROMPT = (
         "Write a TikTok/Reels caption in ENGLISH. Max 3 lines. "
@@ -326,7 +336,7 @@ def _run_pipeline(product: dict, progress_cb) -> tuple[str, str, str]:
     composition["accent_color"] = primary
     composition["secondary_color"] = secondary
     composition["scenes"].append({
-        "id": 999, "type": "outro", "duration_s": 4.0,
+        "id": 999, "type": "outro", "duration_s": 5.0,
         "text_overlay": "FOLLOW FOR MORE", "caption": "", "icon": None, "meme_path": None,
     })
 

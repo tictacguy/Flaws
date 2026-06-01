@@ -79,6 +79,13 @@ def scrape(url: str, output_dir: str) -> dict:
     accent_color = _extract_accent_color(soup)
     structure = _extract_structure(soup)
 
+    # Detect if physical product (hardware, gadget, device)
+    all_text = " ".join(headings + paragraphs).lower()
+    physical_keywords = ["buy", "order", "ship", "hardware", "device", "keyboard", "gadget",
+                         "plug", "usb", "bluetooth", "battery", "charge", "physical", "desk",
+                         "mechanical", "wireless", "sensor", "camera", "wearable", "watch"]
+    is_physical = sum(1 for k in physical_keywords if k in all_text) >= 2
+
     # Extract video URLs (mp4/webm) from page
     video_urls = []
     for tag in soup.find_all(["video", "source"]):
@@ -94,12 +101,40 @@ def scrape(url: str, output_dir: str) -> dict:
             video_urls.append(cv)
     video_urls = list(dict.fromkeys(video_urls))[:3]
 
+    # For physical products: download product images
+    product_images = []
+    if is_physical:
+        assets_dir = os.path.join(output_dir, "assets")
+        os.makedirs(assets_dir, exist_ok=True)
+        for img in soup.find_all("img", src=True)[:20]:
+            src = urljoin(url, img["src"])
+            # Skip tiny icons, logos, SVGs
+            if any(x in src.lower() for x in ["logo", "icon", ".svg", "favicon"]):
+                continue
+            try:
+                r = requests.get(src, headers=HEADERS, timeout=6)
+                if len(r.content) < 20000:  # skip small images
+                    continue
+                ext = os.path.splitext(urlparse(src).path)[-1].lower() or ".jpg"
+                if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+                    continue
+                fname = f"product_{len(product_images)}{ext}"
+                fpath = os.path.join(assets_dir, fname)
+                with open(fpath, "wb") as f:
+                    f.write(r.content)
+                product_images.append(fpath)
+                if len(product_images) >= 5:
+                    break
+            except Exception:
+                pass
+
     return {
         "title": title,
         "headings": headings[:10],
         "paragraphs": paragraphs[:6],
         "accent_color": accent_color,
         "structure": structure,
-        "assets": [],
+        "assets": product_images,
         "video_urls": video_urls,
+        "is_physical": is_physical,
     }

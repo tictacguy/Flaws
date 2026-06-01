@@ -30,26 +30,17 @@ async def _get_sections(page) -> list[int]:
 
 
 async def _block_videos(page):
-    """Replace video elements with colored placeholders to avoid black frames."""
-    await page.add_style_tag(content="""
-        video, iframe[src*="youtube"], iframe[src*="vimeo"],
-        iframe[src*="loom"], iframe[src*="wistia"] {
-            visibility: hidden !important;
-        }
-        video::before {
-            content: '' !important;
-            display: block !important;
-            background: #1a1a2e !important;
-            width: 100% !important;
-            height: 100% !important;
-        }
-    """)
-    # Pause all videos
+    """Pause autoplay videos so they don't cause audio issues, but keep them visible."""
     await page.evaluate("""() => {
         document.querySelectorAll('video').forEach(v => {
             v.pause();
             v.removeAttribute('autoplay');
-            v.style.visibility = 'hidden';
+            v.muted = true;
+            // Show poster/thumbnail if available, otherwise first frame
+            if (v.poster) {
+                v.style.backgroundImage = 'url(' + v.poster + ')';
+                v.style.backgroundSize = 'cover';
+            }
         });
     }""")
 
@@ -74,8 +65,8 @@ async def record_site(url: str, output_path: str, total_duration_ms: int = 30000
         )
         page = await context.new_page()
 
-        # Block heavy resources to speed up load
-        await page.route("**/*.{mp4,webm,ogg,mov,avi}", lambda r: r.abort())
+        # Block only heavy binary resources to speed up load, but allow videos
+        await page.route("**/*.{exe,zip,tar,gz}", lambda r: r.abort())
 
         try:
             await page.goto(url, wait_until="networkidle", timeout=30000)

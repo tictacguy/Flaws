@@ -27,16 +27,17 @@ STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
 # TikTok hook bank — proven patterns
 HOOK_BANK = [
-    "Non capisco perché nessuno ne parli",
-    "Questo tool è pericolosamente sottovalutato",
-    "Ho testato 23 software, questo è l'unico che uso",
-    "Se lavori al pc guarda questo",
-    "Questo sostituirà {tool} per sempre",
-    "Nessuno ti dirà mai di questo tool",
-    "Stavo perdendo ore ogni giorno finché non ho trovato questo",
-    "Il tool che i professionisti non vogliono che tu conosca",
-    "Questo mi ha fatto risparmiare 10 ore a settimana",
-    "Salvalo prima che lo tolgano",
+    "I do not understand why nobody talks about this",
+    "This tool is dangerously underrated",
+    "I tested 23 tools, this is the only one I still use",
+    "If you work on a pc watch this",
+    "Nobody will ever tell you about this tool",
+    "I was wasting hours every day until I found this",
+    "The tool professionals do not want you to know about",
+    "This saved me 10 hours a week",
+    "Save it before they remove it",
+    "This just changed how I work",
+    "You are still doing this manually??",
 ]
 
 COPY_PROMPT = """You are a TikTok/Reels content strategist. Write a post caption in ENGLISH.
@@ -191,11 +192,36 @@ def run():
     composition["accent_color"] = primary
     composition["secondary_color"] = secondary
 
-    # Insert site video clips as short scenes after demo
-    if site_clips:
+    # For physical products: replace feature scenes with media gallery
+    is_physical = scraped.get("is_physical", False)
+    product_images = scraped.get("assets", [])
+    if is_physical and product_images:
+        print(f"   📸  Physical product detected, using media gallery ({len(product_images)} images)")
+        # Copy images to remotion public
+        img_fnames = []
+        for i, img_path in enumerate(product_images[:5]):
+            ext = os.path.splitext(img_path)[1]
+            fname = f"product_{i}{ext}"
+            shutil.copy2(img_path, os.path.join(REMOTION_PUBLIC, fname))
+            img_fnames.append(fname)
+        # Replace feature scenes with media_gallery scenes
+        feature_scenes = [s for s in composition["scenes"] if s.get("type") == "feature"]
+        non_feature = [s for s in composition["scenes"] if s.get("type") != "feature"]
+        gallery_scene = {
+            "id": 980, "type": "media_gallery", "duration_s": max(len(img_fnames) * 2.5, 8.0),
+            "text_overlay": "PRODUCT", "caption": product["tagline"],
+            "icon": None, "meme_path": None, "images": img_fnames,
+        }
+        # Insert gallery after demo
+        demo_idx = next((i for i, s in enumerate(non_feature) if s.get("type") == "demo"), None)
+        if demo_idx is not None:
+            non_feature.insert(demo_idx + 1, gallery_scene)
+        composition["scenes"] = non_feature
+    elif site_clips:
+        # Software: insert site video clip after demo
         demo_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "demo"), None)
         if demo_idx is not None:
-            for ci, clip_fname in enumerate(site_clips[:1]):  # max 1 clip
+            for ci, clip_fname in enumerate(site_clips[:1]):
                 composition["scenes"].insert(demo_idx + 1, {
                     "id": 990 + ci, "type": "video_clip",
                     "duration_s": 2.0, "text_overlay": "",
@@ -206,7 +232,7 @@ def run():
 
     # Add outro
     composition["scenes"].append({
-        "id": 999, "type": "outro", "duration_s": 4.0,
+        "id": 999, "type": "outro", "duration_s": 5.0,
         "text_overlay": "FOLLOW FOR MORE", "caption": "",
         "icon": None, "meme_path": None,
     })

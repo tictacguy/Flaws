@@ -268,6 +268,67 @@ const DemoScene: React.FC<{ src: string }> = ({ src }) => {
   );
 };
 
+// ── Media gallery — for physical products ───────────────────────────────────────────────
+const MediaGallery: React.FC<{
+  images: string[]; primaryColor: string; secondaryColor: string; caption: string;
+}> = ({ images, primaryColor, secondaryColor, caption }) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const sec = secondaryColor === "#FFFFFF" || secondaryColor === "#ffffff" ? primaryColor + "88" : secondaryColor;
+
+  // Show each image for ~2s, cycling through
+  const imgDur = fps * 2;
+  const currentIdx = Math.floor(frame / imgDur) % Math.max(images.length, 1);
+  const imgProgress = (frame % imgDur) / imgDur;
+  const imgEnter = spring({ frame: frame % imgDur, fps, config: { damping: 200 }, durationInFrames: 8 });
+  const captionEnter = spring({ frame: frame - 10, fps, config: { damping: 180 }, durationInFrames: 16 });
+
+  return (
+    <AbsoluteFill style={{ background: "#080810", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 24 }}>
+      <AbsoluteFill style={{ background: `radial-gradient(ellipse 80% 60% at 50% 40%, ${primaryColor}18 0%, transparent 65%)`, pointerEvents: "none" }} />
+      {/* Image */}
+      {images.length > 0 && (
+        <div style={{
+          width: "88%", height: 680, borderRadius: 32, overflow: "hidden",
+          border: `2px solid ${primaryColor}44`,
+          boxShadow: `0 24px 80px ${primaryColor}33`,
+          transform: makeTransform([scaleTransform(interpolate(imgEnter, [0, 1], [0.95, 1]))]),
+          opacity: imgEnter,
+        }}>
+          <img
+            src={`http://localhost:19876/${images[currentIdx]}`}
+            style={{ width: "100%", height: "100%", objectFit: "cover" }}
+          />
+        </div>
+      )}
+      {/* Dot indicators */}
+      {images.length > 1 && (
+        <div style={{ display: "flex", gap: 12 }}>
+          {images.map((_, i) => (
+            <div key={i} style={{
+              width: i === currentIdx ? 28 : 10, height: 10, borderRadius: 5,
+              background: i === currentIdx ? primaryColor : "rgba(255,255,255,0.25)",
+              transition: "width 0.3s",
+            }} />
+          ))}
+        </div>
+      )}
+      {/* Caption */}
+      <div style={{
+        background: "rgba(0,0,0,0.6)", backdropFilter: "blur(16px)",
+        borderRadius: 16, paddingTop: 14, paddingBottom: 14, paddingLeft: 32, paddingRight: 32,
+        maxWidth: "86%",
+        transform: makeTransform([translateY(interpolate(captionEnter, [0, 1], [20, 0]))]),
+        opacity: captionEnter,
+      }}>
+        <div style={{ fontFamily: BODY_FONT, fontSize: 36, color: "rgba(255,255,255,0.85)", textAlign: "center", lineHeight: 1.4 }}>
+          {caption}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 // ── Outro scene — Flaws branding ───────────────────────────────────────────────
 const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string }> = ({ primaryColor, sfxUrl }) => {
   const frame = useCurrentFrame();
@@ -385,6 +446,18 @@ export const VideoComposition: React.FC<VideoProps> = ({
             return (
               <Series.Sequence key={scene.id} durationInFrames={dur}>
                 <DemoScene src={scene.clip_url ?? src} />
+              </Series.Sequence>
+            );
+          }
+          if (scene.type === "media_gallery") {
+            return (
+              <Series.Sequence key={scene.id} durationInFrames={dur}>
+                <MediaGallery
+                  images={scene.images ?? []}
+                  primaryColor={primaryColor}
+                  secondaryColor={secondaryColor}
+                  caption={scene.caption ?? ""}
+                />
               </Series.Sequence>
             );
           }
