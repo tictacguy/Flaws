@@ -50,6 +50,6 @@ env/
 # ── Temp files ───────────────────────────────────────────────────────────────
 *.webm
 *.mp4
-*.mp3
 *.wav
 flaws-remotion/src/FeatureInfographic.tsx.bak
+flaws-remotion/public

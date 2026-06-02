@@ -252,6 +252,11 @@ def build_and_render(
         if os.path.exists(svg_src):
             shutil.copy2(svg_src, os.path.join(public_dir, "product_of_the_day.svg"))
 
+    # Always copy Voicy_FAAH.mp3 from static — needed when faahMoments is non-empty
+    faah_src = os.path.join(os.path.dirname(__file__), "static", "Voicy_FAAH.mp3")
+    if os.path.exists(faah_src):
+        shutil.copy2(faah_src, os.path.join(public_dir, "Voicy_FAAH.mp3"))
+
     # Generate component via coding model
     # Always use fallback for main composition
     comp_path = os.path.join(REMOTION_PROJECT, "src", "VideoComposition.tsx")
