@@ -180,7 +180,66 @@ def refine_feature_captions(scenes: list, product: dict, script: str, primary_co
 
 
 
-def _voiceover_budget(has_second_page: bool) -> float:
+SANITIZE_PROMPT = """Review these infographic captions and fix any placeholder text.
+
+Replace any generic labels like "Feature 1", "Feature 2", "Feature Name", "KEY FEATURE", 
+"FEATURE NAME", "placeholder", "...", or similar non-specific text with real descriptive content.
+
+Product: {product_name} — {tagline}
+
+Captions to review (JSON list of objects with id and caption):
+{captions_json}
+
+Return ONLY a JSON array with the same objects, caption field corrected where needed.
+Do not change captions that are already specific and meaningful."""
+
+
+def _sanitize_feature_captions(scenes: list, product: dict) -> None:
+    """LLM pass to replace any placeholder/generic text in feature captions."""
+    feature_scenes = [(i, s) for i, s in enumerate(scenes) if s.get("type") == "feature"]
+    if not feature_scenes:
+        return
+
+    BAD_PATTERNS = [
+        r'\bfeature\s*[123456]\b',
+        r'\bkey feature\b',
+        r'\bfeature name\b',
+        r'^placeholder',
+        r'^\.\.\.$',
+        r'\bhandles it automatically\b',
+    ]
+    needs_check = any(
+        any(re.search(p, s.get("caption", ""), re.IGNORECASE) for p in BAD_PATTERNS)
+        or any(re.search(p, s.get("text_overlay", ""), re.IGNORECASE) for p in BAD_PATTERNS)
+        for _, s in feature_scenes
+    )
+    if not needs_check:
+        return
+
+    import json as _json
+    items = [{"id": i, "caption": s.get("caption", ""), "text_overlay": s.get("text_overlay", "")}
+             for i, s in feature_scenes]
+    try:
+        raw = invoke_text(SANITIZE_PROMPT.format(
+            product_name=product["name"],
+            tagline=product.get("tagline", ""),
+            captions_json=_json.dumps(items, ensure_ascii=False),
+        ))
+        if "</reasoning>" in raw:
+            raw = raw[raw.index("</reasoning>") + len("</reasoning>"):].strip()
+        raw = re.sub(r"```(?:json)?\s*", "", raw).strip().rstrip("`")
+        s, e = raw.find("["), raw.rfind("]") + 1
+        fixed = _json.loads(raw[s:e])
+        for item in fixed:
+            idx = item["id"]
+            scenes[idx]["caption"] = item.get("caption", scenes[idx]["caption"])
+            if item.get("text_overlay"):
+                scenes[idx]["text_overlay"] = item["text_overlay"]
+        print("   ✅  Feature captions sanitized")
+    except Exception as ex:
+        print(f"   ⚠️  Caption sanitize failed: {ex}")
+
+
     """
     Calculate available voiceover seconds before the outro.
     Fixed schema: intro(3) + meme(2) + feature(3.5)*2 + demo(variable) + demo_2?(variable) + outro(2)
@@ -195,6 +254,11 @@ def _voiceover_budget(has_second_page: bool) -> float:
     budget = total_target - outro - meme
     return round(budget, 1)
 
+
+
+def _voiceover_budget(has_second_page: bool) -> float:
+    """Calculate available voiceover seconds. Total 32s - outro(2s) - meme(2s) = 28s."""
+    return round(32.0 - DURATIONS["outro"] - DURATIONS["meme_transition"], 1)
 
 
 def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict:
@@ -287,6 +351,8 @@ def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict
 
     # Refine feature captions with template-specific instructions
     refine_feature_captions(scenes, product, script, primary)
+    # Sanitize any remaining placeholder text
+    _sanitize_feature_captions(scenes, product)
 
     return {
         "script": script_data["script"],

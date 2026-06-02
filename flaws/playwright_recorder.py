@@ -83,23 +83,21 @@ async def _block_videos(page):
 
 async def _scroll_smooth(page, from_y: int, to_y: int, duration_ms: int = 1400):
     """
-    Smooth scroll using setInterval in JS — works in headless, no asyncio jitter.
-    Eases in/out for natural look.
+    Human-like continuous scroll from from_y to to_y.
+    Uses setInterval ticking every 16ms (approx 60fps) with linear progression.
     """
     await page.evaluate(f"""() => new Promise(resolve => {{
         const start = {from_y};
         const end = {to_y};
         const dur = {duration_ms};
         const startTime = Date.now();
-        const ease = t => t < 0.5 ? 2*t*t : -1+(4-2*t)*t;
         const id = setInterval(() => {{
             const t = Math.min((Date.now() - startTime) / dur, 1);
-            window.scrollTo(0, start + (end - start) * ease(t));
+            window.scrollTo(0, start + (end - start) * t);
             if (t >= 1) {{ clearInterval(id); resolve(); }}
         }}, 16);
     }})""")
-    # Small buffer to ensure last frame is captured
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
 
 
 async def _get_section_positions(page, max_scroll: int, min_y: int = 0) -> list[int]:
@@ -213,26 +211,19 @@ async def _record(url: str, output_path: str, start_y: int = 0) -> str:
             await asyncio.sleep(0.2)
 
         current_y = start_y
-        sections = await _get_section_positions(page, max_scroll, min_y=current_y)
 
-        # Fallback: evenly spaced points if no sections detected
-        if not sections:
-            remaining = max_scroll - current_y
-            if remaining > 400:
-                n = 3
-                sections = [current_y + (remaining * i // n) for i in range(1, n + 1)]
+        # Hero pause — show the top of the page before scrolling
+        await asyncio.sleep(2.0)
 
-        # Hero pause (within trim budget: TRIM_S covers loading, so 1.5s here is safe)
+        # Single continuous scroll to the bottom (or 80% of page to avoid footer)
+        if max_scroll > 100:
+            target_y = int(max_scroll * 0.80)
+            # Duration: ~300px/s feels human and natural
+            scroll_dist = target_y - current_y
+            scroll_dur_ms = max(3000, int(scroll_dist / 300 * 1000))
+            await _scroll_smooth(page, current_y, target_y, duration_ms=scroll_dur_ms)
+
         await asyncio.sleep(1.5)
-
-        for target_y in sections:
-            if target_y <= current_y:
-                continue
-            await _scroll_smooth(page, current_y, target_y, duration_ms=1200)
-            current_y = int(await page.evaluate("window.scrollY"))
-            await asyncio.sleep(2.5)  # dwell on section
-
-        await asyncio.sleep(0.8)
         await ctx.close()
         await browser.close()
 

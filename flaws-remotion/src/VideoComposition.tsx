@@ -11,8 +11,8 @@ import {
 import { z } from "zod";
 import { FeatureInfographic } from "./FeatureInfographic";
 
-const { fontFamily: DISPLAY_FONT } = loadOutfit();
-const { fontFamily: BODY_FONT } = loadPoppins();
+const { fontFamily: DISPLAY_FONT } = loadOutfit("normal", { weights: ["700", "800", "900"], subsets: ["latin"] });
+const { fontFamily: BODY_FONT } = loadPoppins("normal", { weights: ["400", "500", "600"], subsets: ["latin"] });
 const COMBINE_MS = 600;
 
 
