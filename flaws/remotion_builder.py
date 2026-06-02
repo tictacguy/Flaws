@@ -142,7 +142,7 @@ def _render(project_dir: str, out_mp4: str, props: dict) -> subprocess.Completed
     return subprocess.run(
         ["npx", "remotion", "render", "src/index.ts", "VideoComposition",
          out_mp4, "--props", json.dumps(props), "--log", "error",
-         "--gl", "angle"],
+         "--gl", "angle", "--timeout", "120000"],
         cwd=project_dir, capture_output=True, text=True,
     )
 
