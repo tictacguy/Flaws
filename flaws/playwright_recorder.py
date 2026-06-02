@@ -81,23 +81,35 @@ async def _block_videos(page):
     }""")
 
 
-async def _scroll_smooth(page, from_y: int, to_y: int, duration_ms: int = 1400):
+async def _scroll_human(page, max_scroll: int, start_y: int = 0):
     """
-    Human-like continuous scroll from from_y to to_y.
-    Uses setInterval ticking every 16ms (approx 60fps) with linear progression.
+    Human-like scroll using requestAnimationFrame + easing.
+    ~400px/s — fast enough to look natural on a recording.
     """
-    await page.evaluate(f"""() => new Promise(resolve => {{
-        const start = {from_y};
-        const end = {to_y};
-        const dur = {duration_ms};
-        const startTime = Date.now();
-        const id = setInterval(() => {{
-            const t = Math.min((Date.now() - startTime) / dur, 1);
-            window.scrollTo(0, start + (end - start) * t);
-            if (t >= 1) {{ clearInterval(id); resolve(); }}
-        }}, 16);
-    }})""")
-    await asyncio.sleep(0.05)
+    target_y = min(int(max_scroll * 0.82), max_scroll)
+    if target_y - start_y < 100:
+        return
+
+    duration_ms = max(2500, int((target_y - start_y) / 400 * 1000))  # ~400px/s
+    await page.evaluate(f"""
+        () => new Promise(resolve => {{
+            const startY = {start_y};
+            const endY = {target_y};
+            const duration = {duration_ms};
+            const startTime = performance.now();
+            function easeInOut(t) {{
+                return t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t+2, 2)/2;
+            }}
+            function step(now) {{
+                const t = Math.min((now - startTime) / duration, 1);
+                window.scrollTo(0, startY + (endY - startY) * easeInOut(t));
+                if (t < 1) requestAnimationFrame(step);
+                else resolve();
+            }}
+            requestAnimationFrame(step);
+        }})
+    """)
+    await asyncio.sleep(duration_ms / 1000 + 0.2)
 
 
 async def _get_section_positions(page, max_scroll: int, min_y: int = 0) -> list[int]:
@@ -202,6 +214,10 @@ async def _record(url: str, output_path: str, start_y: int = 0) -> str:
         await asyncio.sleep(0.3)
         await _block_videos(page)
 
+        # Always start from the very top
+        await page.evaluate("window.scrollTo(0, 0)")
+        await asyncio.sleep(0.1)
+
         page_h = await page.evaluate("document.body.scrollHeight")
         max_scroll = max(0, page_h - VIEWPORT["height"])
 
@@ -212,16 +228,12 @@ async def _record(url: str, output_path: str, start_y: int = 0) -> str:
 
         current_y = start_y
 
-        # Hero pause — show the top of the page before scrolling
+        # Hero pause — show the top of the page for 2s before scrolling
         await asyncio.sleep(2.0)
 
-        # Single continuous scroll to the bottom (or 80% of page to avoid footer)
-        if max_scroll > 100:
-            target_y = int(max_scroll * 0.80)
-            # Duration: ~300px/s feels human and natural
-            scroll_dist = target_y - current_y
-            scroll_dur_ms = max(3000, int(scroll_dist / 300 * 1000))
-            await _scroll_smooth(page, current_y, target_y, duration_ms=scroll_dur_ms)
+        # Human-like scroll
+        if max_scroll > 200:
+            await _scroll_human(page, max_scroll, start_y=current_y)
 
         await asyncio.sleep(1.5)
         await ctx.close()
@@ -263,17 +275,17 @@ async def _find_inner_page(home_url: str) -> str | None:
 
             candidates = await page.evaluate("""() => {
                 const priority = ['features', 'pricing', 'product', 'solutions', 'how-it-works',
-                                  'about', 'docs', 'use-cases', 'tour'];
+                                  'use-cases', 'tour', 'platform', 'overview', 'why'];
                 const skip = ['terms', 'privacy', 'cookie', 'login', 'signup', 'register',
                                'contact', 'blog', 'press', 'careers', 'legal', 'support',
-                               'demo', 'changelog', 'status'];
+                               'docs', 'documentation', 'api', 'changelog', 'status',
+                               'demo', 'help', 'faq', 'about'];
                 const base = new URL(window.location.href);
                 const found = [];
                 const seen = new Set();
                 for (const a of document.querySelectorAll('a[href]')) {
                     try {
                         const u = new URL(a.href, base);
-                        // Must be same host, different pathname (not just hash)
                         if (u.hostname !== base.hostname) continue;
                         if (u.pathname === base.pathname || u.pathname === '/') continue;
                         const path = u.pathname.toLowerCase();
@@ -281,7 +293,8 @@ async def _find_inner_page(home_url: str) -> str | None:
                         if (seen.has(path)) continue;
                         seen.add(path);
                         const score = priority.findIndex(k => path.includes(k));
-                        found.push({ url: u.origin + u.pathname, score: score >= 0 ? score : 99 });
+                        // Only include if it's a priority page (score < 99) — no random pages
+                        if (score >= 0) found.push({ url: u.origin + u.pathname, score });
                     } catch {}
                 }
                 found.sort((a, b) => a.score - b.score);

@@ -408,50 +408,56 @@ const Template4: React.FC<FeatureProps> = ({ textOverlay, caption, primaryColor,
   );
 };
 
-// ── TEMPLATE 5: "BEFORE/AFTER SLIDER" — split screen reveal, dramatic transition ─────
+// ── TEMPLATE 5: "BEFORE/AFTER" — two stacked cards, before slides in from top, after from bottom ─────
 const Template5: React.FC<FeatureProps> = ({ textOverlay, caption, primaryColor, secondaryColor, icon }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const sec = secondaryColor === "#FFFFFF" || secondaryColor === "#ffffff" ? primaryColor + "99" : secondaryColor;
-  
-  const revealProgress = spring({ frame, fps, config: { damping: 80, stiffness: 60 }, durationInFrames: 45 });
-  const titleEnter = spring({ frame: frame - 10, fps, config: { damping: 160 }, durationInFrames: 18 });
-  const checkEnter = spring({ frame: frame - 35, fps, config: { damping: 200 }, durationInFrames: 20 });
-  
+
+  const titleEnter = spring({ frame, fps, config: { damping: 160 }, durationInFrames: 18 });
+  const beforeEnter = spring({ frame: frame - 8, fps, config: { damping: 120, stiffness: 100 }, durationInFrames: 22 });
+  const afterEnter = spring({ frame: frame - 22, fps, config: { damping: 120, stiffness: 100 }, durationInFrames: 22 });
+
   const sentences = caption.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 5);
-  const beforeText = sentences[0] || "Old way: slow & painful";
-  const afterText = sentences.slice(1).join(" ") || "New way: lightning fast";
+  const beforeText = sentences[0] || "Slow and manual";
+  const afterText = sentences.slice(1).join(" ") || "Fast and automated";
   const IconComp = icon ? ICON_MAP[icon] : null;
-  
+
   return (
-    <AbsoluteFill style={{ background: "#030308" }}>
-      {/* Split screen */}
-      <AbsoluteFill style={{ clipPath: `inset(0 ${50 * (1 - revealProgress)}% 0 0)` }}>
-        <div style={{ position: "absolute", inset: 0, background: `linear-gradient(135deg, #1a0000 0%, #2a0a0a 100%)` }} />
-        <AbsoluteFill style={{ justifyContent: "center", alignItems: "center" }}>
-          <div style={{ fontFamily: DISPLAY_FONT, fontSize: 34, color: "#f87171", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 20 }}>❌ BEFORE</div>
-          <div style={{ fontFamily: BODY_FONT, fontSize: 42, color: "rgba(255,200,200,0.8)", textAlign: "center", maxWidth: "80%", lineHeight: 1.4 }}>{beforeText}</div>
-        </AbsoluteFill>
-      </AbsoluteFill>
-      
-      <AbsoluteFill style={{ clipPath: `inset(0 0 0 ${50 * revealProgress}%)` }}>
-        <div style={{ position: "absolute", inset: 0, background: `linear-gradient(135deg, ${primaryColor}08 0%, ${sec}12 100%)` }} />
-        <AbsoluteFill style={{ justifyContent: "center", alignItems: "center" }}>
-          <div style={{ fontFamily: DISPLAY_FONT, fontSize: 34, color: primaryColor, textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 20 }}>✅ AFTER</div>
-          <div style={{ fontFamily: BODY_FONT, fontSize: 42, color: "white", textAlign: "center", maxWidth: "80%", lineHeight: 1.4 }}>{afterText}</div>
-        </AbsoluteFill>
-      </AbsoluteFill>
-      
-      {/* Dragging handle */}
-      <div style={{ position: "absolute", left: `${revealProgress * 100}%`, top: 0, bottom: 0, width: 4, background: primaryColor, boxShadow: `0 0 20px ${primaryColor}`, transform: "translateX(-50%)" }} />
-      <div style={{ position: "absolute", left: `${revealProgress * 100}%`, top: "50%", width: 48, height: 48, borderRadius: "50%", background: primaryColor, transform: "translate(-50%, -50%)", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: `0 0 30px ${primaryColor}` }}>
-        <div style={{ width: 0, height: 0, borderTop: "8px solid transparent", borderBottom: "8px solid transparent", borderLeft: `12px solid ${isLight(primaryColor) ? "#000" : "#fff"}`, marginLeft: 4 }} />
+    <AbsoluteFill style={{ background: "#050510", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 24, padding: "0 32px" }}>
+      <Particles color={primaryColor} />
+
+      {/* Title */}
+      <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 8,
+        transform: makeTransform([translateY(interpolate(titleEnter, [0, 1], [-40, 0]))]),
+        opacity: titleEnter }}>
+        {IconComp && <IconComp size={36} color={primaryColor} strokeWidth={1.5} />}
+        <div style={{ fontFamily: DISPLAY_FONT, fontSize: 54, fontWeight: 900, color: "white",
+          textTransform: "uppercase", letterSpacing: "-0.02em" }}>{textOverlay}</div>
       </div>
-      
-      {/* Header */}
-      <div style={{ position: "absolute", top: 60, left: 0, right: 0, textAlign: "center", display: "flex", alignItems: "center", justifyContent: "center", gap: 16, transform: makeTransform([translateY(interpolate(titleEnter, [0, 1], [-60, 0]))]), opacity: titleEnter }}>
-        {IconComp && <IconComp size={40} color={primaryColor} strokeWidth={1.5} />}
-        <div style={{ fontFamily: DISPLAY_FONT, fontSize: 52, fontWeight: 900, color: "white", textTransform: "uppercase", letterSpacing: "-0.02em" }}>{textOverlay}</div>
+
+      {/* BEFORE card */}
+      <div style={{
+        width: "100%", background: "rgba(220,38,38,0.08)", backdropFilter: "blur(20px)",
+        border: "1.5px solid rgba(220,38,38,0.35)", borderRadius: 28, padding: "28px 32px",
+        transform: makeTransform([translateY(interpolate(beforeEnter, [0, 1], [-80, 0]))]),
+        opacity: beforeEnter, boxShadow: "0 16px 50px rgba(220,38,38,0.12)",
+      }}>
+        <div style={{ fontFamily: DISPLAY_FONT, fontSize: 20, fontWeight: 700, color: "#f87171",
+          textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 12 }}>\u274c Before</div>
+        <div style={{ fontFamily: BODY_FONT, fontSize: 36, color: "rgba(255,200,200,0.88)", lineHeight: 1.45 }}>{beforeText}</div>
+      </div>
+
+      {/* AFTER card */}
+      <div style={{
+        width: "100%", background: `${primaryColor}0e`, backdropFilter: "blur(20px)",
+        border: `1.5px solid ${primaryColor}44`, borderRadius: 28, padding: "28px 32px",
+        transform: makeTransform([translateY(interpolate(afterEnter, [0, 1], [80, 0]))]),
+        opacity: afterEnter, boxShadow: `0 16px 50px ${primaryColor}18`,
+      }}>
+        <div style={{ fontFamily: DISPLAY_FONT, fontSize: 20, fontWeight: 700, color: primaryColor,
+          textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 12 }}>\u2705 After</div>
+        <div style={{ fontFamily: BODY_FONT, fontSize: 36, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>{afterText}</div>
       </div>
     </AbsoluteFill>
   );
