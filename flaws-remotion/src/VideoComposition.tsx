@@ -32,6 +32,7 @@ export const videoSchema = z.object({
   sfxUrl: z.string().optional(),
   signoffUrl: z.string().optional(),
   isProductOfDay: z.boolean().optional().default(false),
+  faahMoments: z.array(z.number()).optional().default([]),
 });
 
 export type VideoProps = z.infer<typeof videoSchema>;
@@ -72,10 +73,11 @@ const Particles: React.FC<{ color: string; count?: number }> = ({ color, count =
 };
 
 // ── Subtitle — pill, never overflows, positioned above TikTok UI ──────────────
-const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string }> = ({ page, highlightColor }) => {
-  const frame = useCurrentFrame();
+const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string; pageStartFrame: number }> = ({ page, highlightColor, pageStartFrame }) => {
+  const frame = useCurrentFrame(); // relative to Sequence start — used for entrance animation
   const { fps, width } = useVideoConfig();
-  const timeInMs = (frame / fps) * 1000;
+  // Absolute time in ms — matches token timestamps directly
+  const timeInMs = ((frame + pageStartFrame) / fps) * 1000;
   const pageText = page.text;
 
   // Pill entrance spring
@@ -107,12 +109,9 @@ const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string }> = ({ 
           wordBreak: "break-word",
         }}>
           {page.tokens.map((t) => {
-            const relStart = t.fromMs - page.startMs;
-            const relEnd = t.toMs - page.startMs;
-            const active = relStart <= timeInMs && relEnd > timeInMs;
-            // How far into this word's duration we are (0-1)
+            const active = t.fromMs <= timeInMs && t.toMs > timeInMs;
             const wordProgress = active
-              ? Math.min(1, (timeInMs - relStart) / Math.max(1, relEnd - relStart))
+              ? Math.min(1, (timeInMs - t.fromMs) / Math.max(1, t.toMs - t.fromMs))
               : 0;
             // Active word: slides in from right + slight scale up
             const slideX = active ? interpolate(wordProgress, [0, 0.3], [6, 0], { extrapolateRight: "clamp" }) : 0;
@@ -145,15 +144,17 @@ const SubtitleOverlay: React.FC<{
       {pages.map((page, i) => {
         const next = pages[i + 1] ?? null;
         const from = Math.round((page.startMs / 1000) * fps);
-        const endFrame = Math.min(
-          next ? Math.round((next.startMs / 1000) * fps) : durationInFrames,
-          from + Math.round((COMBINE_MS / 1000) * fps) + 6,
-        );
+        // End when next page starts, or 400ms after last token ends — never cut mid-word
+        const lastTokenEnd = page.tokens.length > 0 ? page.tokens[page.tokens.length - 1].toMs : page.startMs + COMBINE_MS;
+        const naturalEnd = Math.round((lastTokenEnd / 1000) * fps) + Math.round(0.4 * fps);
+        const endFrame = next
+          ? Math.min(naturalEnd, Math.round((next.startMs / 1000) * fps))
+          : Math.min(naturalEnd, durationInFrames);
         const dur = endFrame - from;
         if (dur <= 0) return null;
         return (
           <Sequence key={i} from={from} durationInFrames={dur}>
-            <SubtitlePage page={page} highlightColor={primaryColor} />
+            <SubtitlePage page={page} highlightColor={primaryColor} pageStartFrame={from} />
           </Sequence>
         );
       })}
@@ -488,12 +489,12 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string; signoffUrl?:
         </div>
         {/* Comment CTA */}
         <div style={{
-          background: "rgba(255,255,255,0.07)",
-          border: "1px solid rgba(255,255,255,0.15)",
+          background: "rgba(255,255,255,0.1)",
+          border: "1.5px solid rgba(255,255,255,0.25)",
           borderRadius: 100,
-          paddingTop: 10, paddingBottom: 10, paddingLeft: 32, paddingRight: 32,
+          paddingTop: 12, paddingBottom: 12, paddingLeft: 36, paddingRight: 36,
         }}>
-          <div style={{ fontFamily: BODY_FONT, fontSize: 26, fontWeight: 500, color: "rgba(255,255,255,0.75)", textAlign: "center" }}>
+          <div style={{ fontFamily: BODY_FONT, fontSize: 30, fontWeight: 600, color: "white", textAlign: "center" }}>
             💬 Comment the next tool to review
           </div>
         </div>
@@ -502,11 +503,22 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string; signoffUrl?:
   );
 };
 
+// ── FAAH SFX — plays at specific voiceover moments ─────────────────────────
+const FaahSfx: React.FC<{ momentMs: number }> = ({ momentMs }) => {
+  const { fps } = useVideoConfig();
+  const startFrame = Math.round((momentMs / 1000) * fps);
+  return (
+    <Sequence from={startFrame} durationInFrames={60}>
+      <Audio src="http://localhost:19876/Voicy_FAAH.mp3" volume={0.45} />
+    </Sequence>
+  );
+};
+
 // ── Main composition ──────────────────────────────────────────────────────────
 export const VideoComposition: React.FC<VideoProps> = ({
   src, captions, productName, tagline,
   primaryColor, secondaryColor, durationInFrames, scenes, thumbnailUrl, sfxUrl, signoffUrl,
-  isProductOfDay,
+  isProductOfDay, faahMoments,
 }) => {
   const { fps } = useVideoConfig();
   const safeScenes = (scenes ?? []).filter((s) => s.type !== "cta");
@@ -600,6 +612,9 @@ export const VideoComposition: React.FC<VideoProps> = ({
         })}
       </Series>
       <SubtitleOverlay captions={captions} primaryColor={primaryColor} durationInFrames={durationInFrames} />
+      {(faahMoments ?? []).map((ms, i) => (
+        <FaahSfx key={i} momentMs={ms} />
+      ))}
     </AbsoluteFill>
   );
 };

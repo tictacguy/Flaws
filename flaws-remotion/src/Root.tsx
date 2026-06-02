@@ -21,6 +21,8 @@ export const RemotionRoot: React.FC = () => (
       thumbnailUrl: "",
       sfxUrl: "",
       signoffUrl: "",
+      isProductOfDay: false,
+      faahMoments: [],
     }}
   />
 );

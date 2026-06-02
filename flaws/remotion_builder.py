@@ -129,6 +129,7 @@ def _write_root(project_dir: str):
         '      sfxUrl: "",\n'
         '      signoffUrl: "",\n'
         '      isProductOfDay: false,\n'
+        '      faahMoments: [],\n'
         '    }}\n'
         '  />\n'
         ');\n'
@@ -214,6 +215,7 @@ def build_and_render(
     sfx_url: str | None = None,
     signoff_url: str | None = None,
     is_product_of_day: bool = False,
+    faah_moments: list | None = None,
 ) -> str:
     public_dir = os.path.join(REMOTION_PROJECT, "public")
     os.makedirs(public_dir, exist_ok=True)
@@ -277,6 +279,7 @@ def build_and_render(
         "sfxUrl": sfx_url or "",
         "signoffUrl": signoff_url or "",
         "isProductOfDay": is_product_of_day,
+        "faahMoments": faah_moments or [],
     }
 
     out_mp4 = os.path.join(output_dir, f"{product_slug}.mp4")
@@ -293,11 +296,19 @@ def build_and_render(
     finally:
         server.shutdown()
 
-    # Mix voiceover WITH existing Remotion audio (signoff + sfx already in video)
+    # Mix voiceover WITH existing Remotion audio
+    # Trim voiceover to video duration - outro to avoid overrun
     if voiceover_path and os.path.exists(voiceover_path):
+        _outro_dur = sum(s.get("duration_s", 2) for s in _scenes if s.get("type") == "outro")
+        _video_dur = duration_frames / 30.0
+        _max_voice = _video_dur - _outro_dur
+        trimmed_voice = voiceover_path.replace(".mp3", "_trimmed.mp3")
+        subprocess.run(["ffmpeg", "-i", voiceover_path, "-t", str(_max_voice),
+                        "-c", "copy", trimmed_voice, "-y"], capture_output=True)
+        _active_voice = trimmed_voice if os.path.exists(trimmed_voice) and os.path.getsize(trimmed_voice) > 1000 else voiceover_path
         mixed_mp4 = out_mp4.replace(".mp4", "_voiced.mp4")
         result = subprocess.run([
-            "ffmpeg", "-i", out_mp4, "-i", voiceover_path,
+            "ffmpeg", "-i", out_mp4, "-i", _active_voice,
             "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:weights=1 1[aout]",
             "-map", "0:v:0", "-map", "[aout]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
@@ -308,7 +319,7 @@ def build_and_render(
             print("   🎙️  Voiceover mixed into video")
         else:
             result2 = subprocess.run([
-                "ffmpeg", "-i", out_mp4, "-i", voiceover_path,
+                "ffmpeg", "-i", out_mp4, "-i", _active_voice,
                 "-filter_complex", "[1:a]apad[a]",
                 "-map", "0:v:0", "-map", "[a]",
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",

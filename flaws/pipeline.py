@@ -64,7 +64,7 @@ Rules:
 - NO "link in bio", NO "follow me"
 - Use one of these CTAs: "save this", "comment tool", "showing another one tomorrow", "if you work on a pc you need this"
 - Tone: Gen Z, direct, no fluff, English only
-- 3-4 hashtags ONLY: 1 broad (#ai #tech #software), 1 medium (#aitools #saas #productivity), 1 micro (#{productname})
+- 5 hashtags: 1-2 broad (#ai #tech #software), 1-2 medium (#aitools #saas #productivity), 1 micro (#{productname})
 
 Product: {name}
 Tagline: {tagline}
@@ -138,6 +138,27 @@ def _download_site_videos(video_urls: list[str], out_dir: str) -> list[str]:
     return downloaded
 
 
+# Keywords che indicano un momento impattante nel voiceover
+_FAAH_KEYWORDS = {
+    "insane", "crazy", "wild", "slaps", "fire", "lowkey", "actually",
+    "no cap", "bro", "fr", "built different", "goated", "w tool",
+    "literally", "just", "actually", "real", "deadass", "underrated",
+    "dangerously", "saves", "game changer", "gamechanger",
+}
+
+def _find_faah_moments(captions: list) -> list[int]:
+    hits = []
+    for cap in captions:
+        word = cap["text"].strip().lower().rstrip(".,!?")
+        if word in _FAAH_KEYWORDS:
+            ms = cap["startMs"]
+            if not hits or ms - hits[-1] > 5000:
+                hits.append(ms)
+            if len(hits) == 1:
+                break
+    return hits
+
+
 def _pick_hook(product_name: str, tagline: str, rank: int = 0) -> str:
     bank = HOOK_BANK_RANKED[rank - 1] if 1 <= rank <= len(HOOK_BANK_RANKED) else HOOK_BANK_GENERIC
     return random.choice(bank)
@@ -159,7 +180,47 @@ def _generate_copy(product: dict, hook: str) -> str:
 
 
 
-def _sync_scenes_to_voice(scenes: list, captions: list, voice_dur: float):
+def _do_recordings(real_url: str, out_dir: str, composition: dict,
+                   meme_filename: str | None, gif_url: str | None,
+                   inner_url: str | None = None) -> bool:
+    """
+    Record homepage + inner page if inner_url is provided.
+    Returns True if a second recording was made, False otherwise.
+    """
+    import subprocess as _sp
+    from playwright_recorder import record_inner
+
+    # Always record homepage
+    video_path = os.path.join(out_dir, "recording.webm")
+    print("   🎬  Recording homepage...")
+    record(real_url, video_path)
+
+    if inner_url:
+        print(f"   🔗  Inner page found: {inner_url}")
+        video_path_2 = os.path.join(out_dir, "recording_2.webm")
+        record_inner(inner_url, video_path_2)
+
+        dest_mp4_2 = os.path.join(REMOTION_PUBLIC, "recording_2.mp4")
+        _sp.run(["ffmpeg", "-ss", "7", "-i", video_path_2,
+                 "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+                 "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+                 "-c:a", "aac", dest_mp4_2, "-y"],
+                check=True, capture_output=True)
+        print("   ✅  recording_2.mp4 ready")
+
+        for s in composition["scenes"]:
+            if s.get("type") == "demo_2":
+                s["clip_url"] = "recording_2.mp4"
+        return True
+    else:
+        print("   📄  No inner page — removing demo_2 scene")
+        # Simply remove the demo_2 scene — nothing shown in its place
+        composition["scenes"] = [s for s in composition["scenes"] if s.get("type") != "demo_2"]
+        return False
+
+
+def _sync_scenes_to_voice(
+        scenes: list, captions: list, voice_dur: float):
     """
     Assign scene durations based on real WordBoundary timestamps.
     Voiced scenes (intro, demo, feature, demo_2) each get exactly the time
@@ -213,8 +274,13 @@ def _sync_scenes_to_voice(scenes: list, captions: list, voice_dur: float):
         buffer = 0.4 if scene["type"] in ("demo", "demo_2") else 0.2
         scene["duration_s"] = round(raw_dur + buffer, 1)
 
-    # Clamp minimums
-    min_dur = {"intro": 2.0, "demo": 4.0, "feature": 3.0, "demo_2": 4.0}
+    # Clamp intro to exactly 3s after sync
+    for s in voiced_scenes:
+        if s.get("type") == "intro":
+            s["duration_s"] = 3.0
+
+    # Minimum durations for other scene types
+    min_dur = {"demo": 6.0, "feature": 3.0, "demo_2": 6.0}
     for s in voiced_scenes:
         t = s.get("type", "")
         if t in min_dur:
@@ -261,9 +327,16 @@ def run():
         json.dump(scraped, f, indent=2, ensure_ascii=False)
     print(f"   {len(scraped['headings'])} headings | {len(scraped.get('structure', []))} sections | {len(site_clips)} clips")
 
+    # 1.5. Check for inner page early — determines script length
+    from playwright_recorder import find_inner_page as _find_inner
+    _real_url_early = resolve_url(product["website"])
+    _inner_url_early = _find_inner(_real_url_early)
+    has_second_page = _inner_url_early is not None
+    print(f"   🔗  Inner page: {_inner_url_early}" if has_second_page else "   📄  No inner page — generating shorter script")
+
     # 2. Script + scenes
     print("\n[2/6] 🤖 Generating script + scenes...")
-    composition = generate(product, scraped)
+    composition = generate(product, scraped, has_second_page=has_second_page)
     composition["brand"]["primary_color"] = primary
     composition["brand"]["secondary_color"] = secondary
     composition["accent_color"] = primary
@@ -331,10 +404,6 @@ def run():
         # Sync scene durations to voiceover: each scene lasts until its caption words are done
         if voice_captions:
             _sync_scenes_to_voice(composition["scenes"], voice_captions, voice_dur)
-            # Hard clamp intro after sync
-            for s in composition["scenes"]:
-                if s.get("type") == "intro":
-                    s["duration_s"] = 2.0
         else:
             non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
             non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
@@ -378,41 +447,10 @@ def run():
         if "gif_url" not in scene: scene["gif_url"] = None
         if "clip_url" not in scene: scene["clip_url"] = None
 
-    # 5. Record — two recordings: homepage (demo) + inner page (demo_2)
-    from playwright_recorder import find_inner_page, record_inner, record_continuation
+    print(f"\n[5/6] 🎬 Recording...")
     real_url = resolve_url(product["website"])
-    inner_url = find_inner_page(real_url)
-    is_single_page = inner_url is None
-    if is_single_page:
-        print("   📄  Single-page site — will record upper/lower halves separately")
-    else:
-        print(f"   🔗  Inner page: {inner_url}")
-
-    recording_ms = 19000  # ~10s after 9s trim
-    print(f"\n[5/6] 🎬 Recording homepage ({recording_ms/1000:.0f}s)...")
     video_path = os.path.join(out_dir, "recording.webm")
-    record(real_url, video_path, recording_ms)
-
-    print(f"   🎬 Recording {'lower half' if is_single_page else 'inner page'} ({recording_ms/1000:.0f}s)...")
-    video_path_2 = os.path.join(out_dir, "recording_2.webm")
-    if is_single_page:
-        record_continuation(real_url, video_path_2, recording_ms)
-    else:
-        record_inner(inner_url, video_path_2, recording_ms)
-    # Copy recording_2 to remotion public
-    import subprocess as _sp
-    dest_mp4_2 = os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "flaws-remotion", "public")), "recording_2.mp4")
-    _sp.run(["ffmpeg", "-ss", "12", "-i", video_path_2,
-             "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
-             "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-             "-c:a", "aac", dest_mp4_2, "-y"],
-            check=True, capture_output=True)
-    print(f"   ✅  recording_2.mp4 ready")
-
-    # Inject demo_2 src into scenes
-    for s in composition["scenes"]:
-        if s.get("type") == "demo_2":
-            s["clip_url"] = "recording_2.mp4"
+    _do_recordings(real_url, out_dir, composition, meme_filename, gif_url, inner_url=_inner_url_early)
     # SFX
     sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
     sfx_result = download_outro_sfx(sfx_path)
@@ -424,9 +462,13 @@ def run():
     # 6. Render
     print("\n[6/6] 🎞️  Rendering...")
     assets_dir = os.path.join(out_dir, "assets")
+    faah_moments = _find_faah_moments(composition.get("captions", []))
+    if faah_moments:
+        print(f"   💥  FAAH moments: {faah_moments}ms")
     final_video = build_and_render(
         slug, video_path, composition, product, out_dir, assets_dir,
         voiceover_path=voice_result, sfx_url=sfx_url, signoff_url=None,
+        faah_moments=faah_moments,
     )
     size_mb = os.path.getsize(final_video) / 1024 / 1024
     print(f"\n✅ Done! {final_video} ({size_mb:.1f}MB)")
@@ -477,8 +519,15 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
         primary = scraped.get("accent_color", "#6366F1")
         secondary = "#A855F7"
 
+    # 1.5. Check for inner page early — determines script length
+    from playwright_recorder import find_inner_page as _find_inner
+    _real_url_early = resolve_url(product["website"])
+    _inner_url_early = _find_inner(_real_url_early)
+    has_second_page = _inner_url_early is not None
+    print(f"   🔗  Inner page: {_inner_url_early}" if has_second_page else "   📄  No inner page — generating shorter script")
+
     # 2. Script
-    composition = generate(product, scraped)
+    composition = generate(product, scraped, has_second_page=has_second_page)
     composition["brand"]["primary_color"] = primary
     composition["brand"]["secondary_color"] = secondary
     composition["accent_color"] = primary
@@ -499,9 +548,6 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
             composition["captions"] = voice_captions
         if voice_captions:
             _sync_scenes_to_voice(composition["scenes"], voice_captions, voice_dur)
-            for s in composition["scenes"]:
-                if s.get("type") == "intro":
-                    s["duration_s"] = 2.0
         else:
             non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
             non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
@@ -531,27 +577,10 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
         if "clip_url" not in scene: scene["clip_url"] = None
 
     # 5. Record
-    from playwright_recorder import find_inner_page, record_inner, record_continuation
     real_url = resolve_url(product["website"])
-    inner_url = find_inner_page(real_url)
-    recording_ms = 19000
+    print("\n[5/6] 🎬 Recording...")
     video_path = os.path.join(out_dir, "recording.webm")
-    record(real_url, video_path, recording_ms)
-    video_path_2 = os.path.join(out_dir, "recording_2.webm")
-    if inner_url is None:
-        record_continuation(real_url, video_path_2, recording_ms)
-    else:
-        record_inner(inner_url, video_path_2, recording_ms)
-    import subprocess as _sp
-    dest_mp4_2 = os.path.join(REMOTION_PUBLIC, "recording_2.mp4")
-    _sp.run(["ffmpeg", "-ss", "12", "-i", video_path_2,
-             "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
-             "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-             "-c:a", "aac", dest_mp4_2, "-y"],
-            check=True, capture_output=True)
-    for s in composition["scenes"]:
-        if s.get("type") == "demo_2":
-            s["clip_url"] = "recording_2.mp4"
+    _do_recordings(real_url, out_dir, composition, meme_filename, gif_url, inner_url=_inner_url_early)
 
     # SFX
     sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
@@ -563,10 +592,12 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
 
     # 6. Render
     assets_dir = os.path.join(out_dir, "assets")
+    faah_moments = _find_faah_moments(composition.get("captions", []))
     final_video = build_and_render(
         slug, video_path, composition, product, out_dir, assets_dir,
         voiceover_path=voice_result, sfx_url=sfx_url, signoff_url=None,
         is_product_of_day=(rank == 1),
+        faah_moments=faah_moments,
     )
 
     # Copy text

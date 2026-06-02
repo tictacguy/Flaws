@@ -80,7 +80,7 @@ def _split_at_signoff(script: str) -> tuple[str, str]:
 
 
 async def _tts_to_bytes(text: str) -> tuple[bytes, list]:
-    """Generate TTS audio and SRT captions for a text snippet."""
+    """Generate TTS audio and word-level captions with punctuation restored."""
     import edge_tts
     tts = edge_tts.Communicate(text, voice=VOICE, rate="+8%", boundary="WordBoundary")
     word_events = []
@@ -91,24 +91,38 @@ async def _tts_to_bytes(text: str) -> tuple[bytes, list]:
         elif chunk["type"] == "WordBoundary":
             word_events.append(chunk)
     audio = b"".join(chunks)
-    # Build word-level captions directly from WordBoundary events
-    # offset and duration are in 100-nanosecond units
+
+    if not word_events:
+        # Fallback to SRT
+        tts2 = edge_tts.Communicate(text, voice=VOICE, rate="+8%")
+        submaker2 = edge_tts.SubMaker()
+        async for chunk in tts2.stream():
+            if chunk["type"] != "audio":
+                submaker2.feed(chunk)
+        return audio, _srt_to_captions(submaker2.get_srt())
+
+    # Restore punctuation: match TTS tokens (no punct) back to script words (with punct)
+    # Split original text preserving punctuation attached to words
+    import re as _re
+    script_tokens = _re.findall(r"[\w']+[.,!?;:]*|[.,!?;:]+", text)
+    # Filter to just word-tokens (skip standalone punctuation)
+    script_words = [t for t in script_tokens if _re.search(r"[a-zA-Z0-9']", t)]
+
     captions = []
     for i, w in enumerate(word_events):
         start_ms = w["offset"] // 10000
         end_ms = start_ms + w["duration"] // 10000
-        word = w["text"]
-        # Sentence boundary: gap > 300ms from previous word END, or first word,
-        # or the previous token ended with sentence-ending punctuation (.!?)
+        # Use the script word (with punctuation) if we can match it
+        word_with_punct = script_words[i] if i < len(script_words) else w["text"]
+
         prev_end_ms = (word_events[i-1]["offset"] // 10000 + word_events[i-1]["duration"] // 10000) if i > 0 else 0
-        prev_word = word_events[i-1]["text"].rstrip() if i > 0 else ""
+        prev_word = (script_words[i-1] if i > 0 and i-1 < len(script_words) else "").rstrip()
         is_new_sentence = (
             i == 0
             or (start_ms - prev_end_ms) > 300
-            or prev_word[-1:] in "."
-            or prev_word[-1:] in "!?"
+            or prev_word[-1:] in ".!?"
         )
-        token = word if is_new_sentence else f" {word}"
+        token = word_with_punct if is_new_sentence else f" {word_with_punct}"
         captions.append({
             "text": token,
             "startMs": start_ms,
@@ -116,17 +130,6 @@ async def _tts_to_bytes(text: str) -> tuple[bytes, list]:
             "timestampMs": start_ms,
             "confidence": 1.0,
         })
-    # Fallback to SRT if no WordBoundary events received
-    if not captions:
-        submaker = edge_tts.SubMaker()
-        for chunk in []:  # submaker already fed above, but empty
-            pass
-        tts2 = edge_tts.Communicate(text, voice=VOICE, rate="+8%")
-        submaker2 = edge_tts.SubMaker()
-        async for chunk in tts2.stream():
-            if chunk["type"] != "audio":
-                submaker2.feed(chunk)
-        captions = _srt_to_captions(submaker2.get_srt())
     return audio, captions
 
 
