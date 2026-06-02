@@ -260,10 +260,33 @@ async def _update_status(bot, chat_id: int, msg_id: int, product_name: str, step
 
 # ── Pipeline runner (manual /top request) ────────────────────────────────────
 def _run_pipeline_manual(product: dict, rank: int, progress_cb) -> tuple[str, str, str]:
-    """Runs pipeline, keeps files on disk (for delete button). Returns (video, copy, out_dir)."""
+    """Runs pipeline with progress updates. Returns (video, copy, out_dir)."""
+    import builtins, sys
     from pipeline import run_for_product
-    video_path, copy_text = run_for_product(product, rank=rank, keep_files=True)
-    return video_path, copy_text, os.path.dirname(video_path)
+
+    # Map print output keywords → step index
+    STEP_TRIGGERS = [
+        ("Scraping",      0),
+        ("Writing script", 1),
+        ("Voiceover",     2),
+        ("Fetching meme", 3),
+        ("Recording",     4),
+        ("Rendering",     5),
+    ]
+    _orig_print = builtins.print
+    def _patched_print(*args, **kwargs):
+        _orig_print(*args, **kwargs)
+        text = " ".join(str(a) for a in args)
+        for keyword, step in STEP_TRIGGERS:
+            if keyword.lower() in text.lower():
+                progress_cb(step)
+                break
+    builtins.print = _patched_print
+    try:
+        video_path, copy_text = run_for_product(product, rank=rank, keep_files=True)
+        return video_path, copy_text, os.path.dirname(video_path)
+    finally:
+        builtins.print = _orig_print
 
 
 # ── Scheduled job: 00:00 UTC — cleanup ───────────────────────────────────────

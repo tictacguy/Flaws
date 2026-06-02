@@ -128,6 +128,7 @@ def _write_root(project_dir: str):
         '      thumbnailUrl: "",\n'
         '      sfxUrl: "",\n'
         '      signoffUrl: "",\n'
+        '      isProductOfDay: false,\n'
         '    }}\n'
         '  />\n'
         ');\n'
@@ -139,7 +140,8 @@ def _write_root(project_dir: str):
 def _render(project_dir: str, out_mp4: str, props: dict) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["npx", "remotion", "render", "src/index.ts", "VideoComposition",
-         out_mp4, "--props", json.dumps(props), "--log", "error"],
+         out_mp4, "--props", json.dumps(props), "--log", "error",
+         "--gl", "angle"],
         cwd=project_dir, capture_output=True, text=True,
     )
 
@@ -286,7 +288,7 @@ def build_and_render(
             print("   🔄  Placeholder infographic fallback...")
             result = _render(REMOTION_PROJECT, out_mp4, props)
             if result.returncode != 0:
-                raise RuntimeError("Render failed: " + result.stderr[-600:])
+                raise RuntimeError("Render failed: " + result.stderr[-1200:])
             print("   ✅  Rendered with placeholder")
     finally:
         server.shutdown()
