@@ -308,7 +308,7 @@ async def _find_inner_page(home_url: str) -> str | None:
     # Verify the candidate actually loads and has content
     best = candidates[0]
     parsed = urlparse(best)
-    if parsed.pathname == home_parsed.path or parsed.pathname in ('/', ''):
+    if parsed.path == home_parsed.path or parsed.path in ('/', ''):
         return None
     return best
 
