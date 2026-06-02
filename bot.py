@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """
 ToolsWhisper Telegram Bot
+
+Scheduled jobs:
+  00:00 UTC — clean /videos + flaws-remotion/public artefacts
+  08:30 UTC — fetch yesterday top 6 PH, generate + send 6 videos in order
+
 Commands:
-  /top  — show top 10 Product Hunt launches today (inline buttons to generate)
-  Delete button under each video to remove it from server
+  /top  — top 20 from yesterday (inline buttons to generate on demand)
 """
 import os
 import sys
@@ -12,12 +16,16 @@ import logging
 import shutil
 import time
 import random
-from datetime import datetime
+import glob
+from datetime import datetime, time as dt_time, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "flaws"))
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
+from telegram.ext import (
+    Application, CommandHandler, CallbackQueryHandler,
+    ContextTypes, JobQueue,
+)
 from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
@@ -26,40 +34,62 @@ TELEGRAM_KEY = os.getenv("TELEGRAM_KEY")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-# Allowed chat IDs — comma-separated in .env (group + personal chats)
 _raw_ids = os.getenv("ALLOWED_CHAT_IDS", "")
 ALLOWED_CHAT_IDS: set[int] = {
     int(x.strip()) for x in _raw_ids.split(",") if x.strip().lstrip("-").isdigit()
 }
 
+# The primary group chat that receives scheduled videos
+# Read from GROUP_CHAT_ID env var, fallback to first ALLOWED_CHAT_ID
+_group_raw = os.getenv("GROUP_CHAT_ID", "").strip()
+GROUP_CHAT_ID: int | None = int(_group_raw) if _group_raw.lstrip("-").isdigit() else next(iter(ALLOWED_CHAT_IDS), None)
+
+VIDEOS_BASE = os.path.abspath(os.path.join(os.path.dirname(__file__), "videos"))
+REMOTION_PUBLIC = os.path.abspath(os.path.join(os.path.dirname(__file__), "flaws-remotion", "public"))
+
+# Artefact filenames in remotion/public that are re-generated each run and safe to delete
+REMOTION_ARTEFACTS = [
+    "recording.mp4", "recording.webm", "recording_2.mp4", "recording_2.webm",
+    "voiceover.mp3", "signoff.mp3", "meme_intro.png", "reaction.gif",
+    "reaction.mp4", "reaction_clip.mp4", "thumbnail.jpg", "outro_sfx.mp3",
+    "product_of_the_day.svg",
+]
+REMOTION_ARTEFACT_GLOBS = ["asset_*.jpg", "asset_*.png", "asset_*.gif", "asset_*.webp",
+                            "site_clip_*.mp4", "product_*.jpg", "product_*.png"]
+
+# Posting schedule: rank → UTC time label shown in Telegram caption
+POSTING_SCHEDULE = {
+    1: "12:00 UTC",
+    2: "13:30 UTC",
+    3: "15:00 UTC",
+    4: "18:30 UTC",
+    5: "20:30 UTC",
+    6: "22:00 UTC",
+}
+
+
 def _is_allowed(update) -> bool:
-    """Return True if the chat is whitelisted. Empty whitelist = allow all (dev mode)."""
     if not ALLOWED_CHAT_IDS:
-        return True  # no restriction configured
+        return True
     chat_id = update.effective_chat.id if update.effective_chat else None
     return chat_id in ALLOWED_CHAT_IDS
 
 
-# Per-chat cache of last /top results
 _top_cache: dict[int, list[dict]] = {}
-
-# Map video_folder → out_dir path (for delete button)
 _video_dirs: dict[str, str] = {}
 
-# Pipeline step labels with estimated seconds each step takes
 PIPELINE_STEPS = [
     ("🌐 Scraping website...",           8),
     ("🤖 Generating script + scenes...", 25),
     ("🎙️ Generating voiceover...",       10),
     ("😂 Fetching meme...",              5),
-    ("🎬 Recording site (45s)...",       60),
+    ("🎬 Recording site...",             60),
     ("🎞️ Rendering video...",            90),
 ]
-TOTAL_ETA = sum(s for _, s in PIPELINE_STEPS)  # ~198s ≈ 3-4 min
+TOTAL_ETA = sum(s for _, s in PIPELINE_STEPS)
 
 
 def _eta_bar(step_idx: int) -> str:
-    """Return a progress bar + ETA string for the current step."""
     done = sum(s for _, s in PIPELINE_STEPS[:step_idx])
     remaining = sum(s for _, s in PIPELINE_STEPS[step_idx:])
     pct = int(done / TOTAL_ETA * 100)
@@ -73,30 +103,29 @@ def _eta_bar(step_idx: int) -> str:
 # ── /start ────────────────────────────────────────────────────────────────────
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
-    user = update.effective_user
-    chat_info = f"Chat ID: `{chat.id}`\nType: {chat.type}\nName: {chat.title or chat.first_name}"
     await update.message.reply_text(
         f"👋 *ToolsWhisper Bot*\n\n"
-        f"{chat_info}\n\n"
-        "• /top — top 10 Product Hunt di oggi\n"
+        f"Chat ID: `{chat.id}`\n\n"
+        "• /top — top 20 Product Hunt di ieri\n"
         "• Clicca un prodotto per generare il video TikTok\n\n"
-        "_Il video arriva direttamente in questa chat in ~3-4 minuti._",
+        "_Ogni giorno alle 08:30 UTC genero automaticamente i top 6 del giorno prima._",
         parse_mode="Markdown",
     )
+
 
 # ── /top ─────────────────────────────────────────────────────────────────────
 async def cmd_top(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not _is_allowed(update):
-        await update.message.reply_text("\u26d4 Not authorized.")
+        await update.message.reply_text("⛔ Not authorized.")
         return
     chat_id = update.effective_chat.id
-    msg = await update.message.reply_text("🔍 Fetching top 10 da Product Hunt...")
+    msg = await update.message.reply_text("🔍 Fetching top 20 da Product Hunt (ieri)...")
     try:
-        from producthunt import get_top_launches
-        products = get_top_launches(limit=10)
+        from producthunt import get_yesterday_top
+        products = get_yesterday_top(limit=20)
         _top_cache[chat_id] = products
 
-        lines = ["🏆 *Top 10 Product Hunt oggi:*\n"]
+        lines = ["🏆 *Top 20 Product Hunt — ieri:*\n"]
         keyboard = []
         for i, p in enumerate(products, 1):
             votes = p.get("votesCount", 0)
@@ -116,10 +145,10 @@ async def cmd_top(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         log.exception("cmd_top failed")
 
 
-# ── Callback: generate video ──────────────────────────────────────────────────
+# ── Callback: generate video on demand ───────────────────────────────────────
 async def callback_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not _is_allowed(update):
-        await update.callback_query.answer("\u26d4 Not authorized.")
+        await update.callback_query.answer("⛔ Not authorized.")
         return
     query = update.callback_query
     await query.answer("⚙️ Avvio generazione...")
@@ -132,33 +161,29 @@ async def callback_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
 
     product = products[idx]
-
-    # Initial status message with step 0
     status_msg = await query.message.reply_text(
-        _build_status(product["name"], 0, None),
+        _build_status(product["name"], 0),
         parse_mode="Markdown",
     )
 
     loop = asyncio.get_event_loop()
     try:
-        video_path, copy_path, out_dir = await loop.run_in_executor(
+        video_path, copy_text, out_dir = await loop.run_in_executor(
             None,
-            _run_pipeline,
+            _run_pipeline_manual,
             product,
-            # Pass a callback to update the status message from the thread
+            idx + 1,
             lambda step_idx: asyncio.run_coroutine_threadsafe(
                 _update_status(ctx.bot, status_msg.chat_id, status_msg.message_id, product["name"], step_idx),
                 loop,
             ),
         )
 
-        # Track out_dir for delete button
         folder_key = os.path.basename(out_dir)
         _video_dirs[folder_key] = out_dir
 
-        # Send video with delete button
         with open(video_path, "rb") as vf:
-            sent = await ctx.bot.send_video(
+            await ctx.bot.send_video(
                 chat_id=chat_id,
                 video=vf,
                 caption=f"🎬 *{product['name']}*\n_{product['tagline']}_",
@@ -171,26 +196,17 @@ async def callback_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 ]]),
             )
 
-        # Send copy as code block (tap once to copy on mobile) + copy button
-        if copy_path and os.path.exists(copy_path):
-            with open(copy_path) as cf:
-                _md = cf.read()
-            _cap = _md.split("## Caption")[-1].strip() if "## Caption" in _md else _md
-            _hook = _md.split("## Hook")[-1].split("## Caption")[0].strip().lstrip(">").strip() if "## Hook" in _md else ""
-            _text = ("*Hook:*" + chr(10) + chr(96) + _hook + chr(96) + chr(10) + chr(10) + "*Caption (tap to copy):*" + chr(10) + chr(96) + _cap[:800] + chr(96)) if _hook else ("*Caption (tap to copy):*" + chr(10) + chr(96) + _cap[:900] + chr(96))
+        if copy_text:
             await ctx.bot.send_message(
                 chat_id=chat_id,
-                text=_text,
+                text=f"*Caption (tap to copy):*\n`{copy_text[:900]}`",
                 parse_mode="Markdown",
             )
 
-
-
-        # Update status to done
         await ctx.bot.edit_message_text(
             chat_id=status_msg.chat_id,
             message_id=status_msg.message_id,
-            text=f"✅ *{product['name']}* — video pronto!\n\n_Usa il tasto 🗑 sotto il video per liberare spazio._",
+            text=f"✅ *{product['name']}* — video pronto!",
             parse_mode="Markdown",
         )
 
@@ -199,35 +215,27 @@ async def callback_video(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await ctx.bot.edit_message_text(
             chat_id=status_msg.chat_id,
             message_id=status_msg.message_id,
-            text=f"❌ Errore durante la generazione:\n`{str(e)[:300]}`",
+            text=f"❌ Errore:\n`{str(e)[:300]}`",
             parse_mode="Markdown",
         )
 
 
-# ── Callback: delete video folder ─────────────────────────────────────────────
+# ── Callback: delete ──────────────────────────────────────────────────────────
 async def callback_delete(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     folder_key = query.data.split(":", 1)[1]
     out_dir = _video_dirs.get(folder_key)
-
     if out_dir and os.path.exists(out_dir):
         shutil.rmtree(out_dir, ignore_errors=True)
         _video_dirs.pop(folder_key, None)
         await query.answer("🗑 Cartella eliminata!")
-        # Remove the delete button from the video message
         await query.edit_message_reply_markup(reply_markup=None)
-        await query.message.reply_text(
-            f"✅ Cartella `{folder_key}` eliminata dal server.",
-            parse_mode="Markdown",
-        )
     else:
-        await query.answer("⚠️ Cartella già eliminata o non trovata.")
+        await query.answer("⚠️ Già eliminata o non trovata.")
 
 
-# ── Status message helpers ────────────────────────────────────────────────────
-def _build_status(product_name: str, step_idx: int, step_label: str | None) -> str:
-    label = step_label or PIPELINE_STEPS[step_idx][0] if step_idx < len(PIPELINE_STEPS) else "✅ Completato"
-    bar = _eta_bar(step_idx)
+# ── Status helpers ────────────────────────────────────────────────────────────
+def _build_status(product_name: str, step_idx: int) -> str:
     steps_text = ""
     for i, (lbl, _) in enumerate(PIPELINE_STEPS):
         if i < step_idx:
@@ -236,202 +244,233 @@ def _build_status(product_name: str, step_idx: int, step_label: str | None) -> s
             steps_text += f"⚙️ *{lbl}*\n"
         else:
             steps_text += f"⬜ {lbl}\n"
-    return (
-        f"⚙️ Generando *{product_name}*\n\n"
-        f"{steps_text}\n"
-        f"`{bar}`"
-    )
+    return f"⚙️ Generando *{product_name}*\n\n{steps_text}\n`{_eta_bar(step_idx)}`"
 
 
 async def _update_status(bot, chat_id: int, msg_id: int, product_name: str, step_idx: int):
     try:
-        text = _build_status(product_name, step_idx, None)
         await bot.edit_message_text(
-            chat_id=chat_id,
-            message_id=msg_id,
-            text=text,
+            chat_id=chat_id, message_id=msg_id,
+            text=_build_status(product_name, step_idx),
             parse_mode="Markdown",
         )
     except Exception:
-        pass  # message not modified or other Telegram error — ignore
+        pass
 
 
-# ── Pipeline runner ───────────────────────────────────────────────────────────
-def _run_pipeline(product: dict, progress_cb) -> tuple[str, str, str]:
-    """Run full pipeline. progress_cb(step_idx) updates the status message."""
-    import re
-    import subprocess
-    from scraper import scrape, resolve_url
-    from script_generator import generate
-    from playwright_recorder import record
-    from remotion_builder import build_and_render
-    from voiceover import generate_voiceover, get_voiceover_duration
-    from meme_fetcher import fetch_intro_meme
-    from color_extractor import extract_dominant_color
-    from sfx import download_outro_sfx
-    from bedrock import invoke_text
-    import requests as _req
+# ── Pipeline runner (manual /top request) ────────────────────────────────────
+def _run_pipeline_manual(product: dict, rank: int, progress_cb) -> tuple[str, str, str]:
+    """Runs pipeline, keeps files on disk (for delete button). Returns (video, copy, out_dir)."""
+    from pipeline import run_for_product
+    video_path, copy_text = run_for_product(product, rank=rank, keep_files=True)
+    return video_path, copy_text, os.path.dirname(video_path)
 
-    VIDEOS_BASE = os.path.abspath(os.path.join(os.path.dirname(__file__), "videos"))
-    REMOTION_PUBLIC = os.path.abspath(os.path.join(os.path.dirname(__file__), "flaws-remotion", "public"))
-    STATIC_DIR = os.path.join(os.path.dirname(__file__), "flaws", "static")
-    HOOK_BANK = [
-        "I do not understand why nobody talks about this",
-        "This tool is dangerously underrated",
-        "I tested 23 tools, this is the only one I still use",
-        "If you work on a pc watch this",
-        "Nobody will ever tell you about this tool",
-        "I was wasting hours every day until I found this",
-        "The tool professionals do not want you to know about",
-        "This saved me 10 hours a week",
-        "Save it before they remove it",
-        "This just changed how I work",
-        "You are still doing this manually??",
-    ]
-    COPY_PROMPT = (
-        "Write a TikTok/Reels caption in ENGLISH. Max 3 lines. "
-        "CTA options: save this / comment tool / showing another one tomorrow. "
-        "3-4 hashtags: 1 broad, 1 medium, 1 micro. Gen Z tone."
-        " Product: {name} - {tagline}. Hook: {hook}."
-        " Respond with ONLY the caption + hashtags."
+
+# ── Scheduled job: 00:00 UTC — cleanup ───────────────────────────────────────
+async def job_cleanup(ctx: ContextTypes.DEFAULT_TYPE):
+    log.info("🧹 Cleanup job started")
+    if GROUP_CHAT_ID:
+        await ctx.bot.send_message(GROUP_CHAT_ID, "🧹 *Pulizia notturna avviata* (00:00 UTC)\nElimino video e artefatti della giornata...", parse_mode="Markdown")
+
+    deleted_mb = 0.0
+    errors = []
+
+    # Clean /videos directory
+    if os.path.isdir(VIDEOS_BASE):
+        for entry in os.scandir(VIDEOS_BASE):
+            if entry.is_dir():
+                try:
+                    size = sum(
+                        os.path.getsize(os.path.join(dp, f))
+                        for dp, _, fnames in os.walk(entry.path)
+                        for f in fnames
+                    ) / 1024 / 1024
+                    shutil.rmtree(entry.path, ignore_errors=True)
+                    deleted_mb += size
+                except Exception as e:
+                    errors.append(str(e))
+
+    # Clean remotion/public artefacts
+    for fname in REMOTION_ARTEFACTS:
+        fpath = os.path.join(REMOTION_PUBLIC, fname)
+        if os.path.exists(fpath):
+            try:
+                deleted_mb += os.path.getsize(fpath) / 1024 / 1024
+                os.remove(fpath)
+            except Exception as e:
+                errors.append(str(e))
+
+    for pattern in REMOTION_ARTEFACT_GLOBS:
+        for fpath in glob.glob(os.path.join(REMOTION_PUBLIC, pattern)):
+            try:
+                deleted_mb += os.path.getsize(fpath) / 1024 / 1024
+                os.remove(fpath)
+            except Exception as e:
+                errors.append(str(e))
+
+    log.info(f"🧹 Cleanup done: {deleted_mb:.1f}MB freed, {len(errors)} errors")
+    if GROUP_CHAT_ID:
+        status = f"✅ Pulizia completata: *{deleted_mb:.1f}MB* liberati"
+        if errors:
+            status += f"\n⚠️ {len(errors)} errori (non bloccanti)"
+        await ctx.bot.send_message(GROUP_CHAT_ID, status, parse_mode="Markdown")
+
+
+# ── Scheduled job: 08:30 UTC — daily video batch ─────────────────────────────
+async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
+    log.info("📅 Daily video job started")
+    if not GROUP_CHAT_ID:
+        log.warning("GROUP_CHAT_ID not set — cannot send scheduled videos")
+        return
+
+    await ctx.bot.send_message(
+        GROUP_CHAT_ID,
+        "🚀 *Daily video job avviato* (08:30 UTC)\n\nFetch top 6 di ieri da Product Hunt...",
+        parse_mode="Markdown",
     )
 
-    def slugify(name):
-        return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30]
-
-    slug = slugify(product["name"])
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_dir = os.path.join(VIDEOS_BASE, f"{slug}_{timestamp}")
-    os.makedirs(out_dir, exist_ok=True)
-    os.makedirs(os.path.join(out_dir, "assets"), exist_ok=True)
-    os.makedirs(REMOTION_PUBLIC, exist_ok=True)
-    for fname in ["background.png", "logo.svg"]:
-        src = os.path.join(STATIC_DIR, fname)
-        if os.path.exists(src):
-            shutil.copy2(src, os.path.join(REMOTION_PUBLIC, f"flaws_{fname}"))
-
-    # Step 0: Scrape
-    progress_cb(0)
-    scraped = scrape(product["website"], out_dir)
-    primary, secondary = "#6366F1", "#A855F7"
-    thumb_url = (product.get("thumbnail") or {}).get("url")
-    if thumb_url:
-        try:
-            r = _req.get(thumb_url, timeout=10)
-            thumb_path = os.path.join(out_dir, "assets", "thumbnail.jpg")
-            with open(thumb_path, "wb") as f:
-                f.write(r.content)
-            shutil.copy2(thumb_path, os.path.join(REMOTION_PUBLIC, "thumbnail.jpg"))
-            primary, secondary = extract_dominant_color(thumb_path)
-            scraped["accent_color"] = primary
-            scraped["secondary_color"] = secondary
-        except Exception:
-            pass
-
-    # Step 1: Script
-    progress_cb(1)
-    composition = generate(product, scraped)
-    composition["brand"]["primary_color"] = primary
-    composition["brand"]["secondary_color"] = secondary
-    composition["accent_color"] = primary
-    composition["secondary_color"] = secondary
-    composition["scenes"].append({
-        "id": 999, "type": "outro", "duration_s": 5.0,
-        "text_overlay": "FOLLOW FOR MORE", "caption": "", "icon": None, "meme_path": None,
-    })
-
-    # Step 2: Voiceover
-    progress_cb(2)
-    voice_path = os.path.join(out_dir, "voiceover.mp3")
-    voice_result, voice_captions = generate_voiceover(composition["script"], voice_path)
-    if voice_result:
-        voice_dur = get_voiceover_duration(voice_result)
-        shutil.copy2(voice_result, os.path.join(REMOTION_PUBLIC, "voiceover.mp3"))
-        if voice_captions:
-            composition["captions"] = voice_captions
-        non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
-        non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
-        if non_outro_s > 0:
-            for scene in non_outro:
-                scene["duration_s"] = round(scene["duration_s"] * (voice_dur / non_outro_s), 1)
-
-    # Step 3: Meme
-    progress_cb(3)
-    meme_path_local = os.path.join(out_dir, "assets", "meme_intro.png")
-    meme_result = fetch_intro_meme(product["name"], meme_path_local)
-    if meme_result:
-        shutil.copy2(meme_result, os.path.join(REMOTION_PUBLIC, "meme_intro.png"))
-        intro_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "intro"), None)
-        if intro_idx is not None:
-            composition["scenes"].insert(intro_idx + 1, {
-                "id": 998, "type": "meme_transition", "duration_s": 2.5,
-                "text_overlay": "", "caption": "", "icon": None, "meme_path": "meme_intro.png",
-            })
-    for scene in composition["scenes"]:
-        if "meme_path" not in scene:
-            scene["meme_path"] = None
-
-    # Step 4: Record
-    progress_cb(4)
-    demo_s = sum(s.get("duration_s", 5) for s in composition["scenes"] if s.get("type") == "demo")
-    recording_ms = 16000  # ~13s content after 3s trim
-    real_url = resolve_url(product["website"])
-    video_path_webm = os.path.join(out_dir, "recording.webm")
-    record(real_url, video_path_webm, recording_ms)
-
-    # Step 5: Render
-    progress_cb(5)
-    sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
-    sfx_result = download_outro_sfx(sfx_path)
-    sfx_url = None
-    if sfx_result:
-        shutil.copy2(sfx_result, os.path.join(REMOTION_PUBLIC, "outro_sfx.mp3"))
-        sfx_url = "http://localhost:19876/outro_sfx.mp3"
-
-    final_video = build_and_render(
-        slug, video_path_webm, composition, product, out_dir,
-        os.path.join(out_dir, "assets"),
-        voiceover_path=voice_result, sfx_url=sfx_url,
-    )
-
-    # Copy.md
-    hook = random.choice(HOOK_BANK)
+    # Fetch top 6 filtered products
     try:
-        raw_copy = invoke_text(COPY_PROMPT.format(
-            name=product["name"], tagline=product["tagline"], hook=hook))
-        if "</reasoning>" in raw_copy:
-            raw_copy = raw_copy[raw_copy.index("</reasoning>") + len("</reasoning>"):].strip()
-        copy_text = raw_copy.strip()
-    except Exception:
-        copy_text = hook + "\n\nsave this if you work on a pc\n\n#aitools #productivity"
+        from producthunt import get_yesterday_top
+        products = get_yesterday_top(limit=6)
+    except Exception as e:
+        log.exception("Failed to fetch PH products")
+        await ctx.bot.send_message(GROUP_CHAT_ID, f"❌ Errore fetch Product Hunt:\n`{e}`", parse_mode="Markdown")
+        return
 
-    copy_path = os.path.join(out_dir, "copy.md")
-    with open(copy_path, "w") as f:
-        f.write("# " + product["name"] + "\n\n## Hook\n> " + hook + "\n\n## Caption\n" + copy_text + "\n")
+    if not products:
+        await ctx.bot.send_message(GROUP_CHAT_ID, "⚠️ Nessun prodotto trovato per ieri.", parse_mode="Markdown")
+        return
 
-    return final_video, copy_path, out_dir
+    names = "\n".join(f"{i+1}. *{p['name']}* — {p['tagline']}" for i, p in enumerate(products))
+    await ctx.bot.send_message(
+        GROUP_CHAT_ID,
+        f"📋 *Top {len(products)} di ieri:*\n\n{names}\n\n_Genero i video in ordine..._",
+        parse_mode="Markdown",
+    )
+
+    success, failed = 0, 0
+
+    for rank, product in enumerate(products, 1):
+        posting_time = POSTING_SCHEDULE.get(rank, "—")
+        log.info(f"Generating #{rank}: {product['name']}")
+
+        status_msg = await ctx.bot.send_message(
+            GROUP_CHAT_ID,
+            f"⚙️ Generando *#{rank} — {product['name']}*...",
+            parse_mode="Markdown",
+        )
+
+        loop = asyncio.get_event_loop()
+        try:
+            video_path, copy_text = await loop.run_in_executor(
+                None,
+                _run_scheduled_pipeline,
+                product,
+                rank,
+            )
+
+            # Build caption with posting schedule hint
+            caption_lines = [
+                f"🏆 *#{rank} di ieri su Product Hunt*",
+                f"*{product['name']}* — _{product['tagline']}_",
+                "",
+                f"📅 Postalo alle *{posting_time}*",
+            ]
+
+            with open(video_path, "rb") as vf:
+                await ctx.bot.send_video(
+                    chat_id=GROUP_CHAT_ID,
+                    video=vf,
+                    caption="\n".join(caption_lines),
+                    parse_mode="Markdown",
+                    supports_streaming=True,
+                    width=1080,
+                    height=1920,
+                )
+
+            if copy_text:
+                await ctx.bot.send_message(
+                    GROUP_CHAT_ID,
+                    f"*#{rank} — Caption (tap to copy):*\n`{copy_text[:900]}`",
+                    parse_mode="Markdown",
+                )
+
+            await ctx.bot.edit_message_text(
+                chat_id=GROUP_CHAT_ID,
+                message_id=status_msg.message_id,
+                text=f"✅ *#{rank} — {product['name']}* completato",
+                parse_mode="Markdown",
+            )
+            success += 1
+
+            # Clean up video file immediately after sending
+            try:
+                out_dir = os.path.dirname(video_path)
+                shutil.rmtree(out_dir, ignore_errors=True)
+            except Exception:
+                pass
+
+        except Exception as e:
+            log.exception(f"Failed to generate #{rank}: {product['name']}")
+            failed += 1
+            await ctx.bot.edit_message_text(
+                chat_id=GROUP_CHAT_ID,
+                message_id=status_msg.message_id,
+                text=f"❌ *#{rank} — {product['name']}* fallito\n`{str(e)[:200]}`",
+                parse_mode="Markdown",
+            )
+
+    # Final summary
+    summary_emoji = "✅" if failed == 0 else ("⚠️" if success > 0 else "❌")
+    await ctx.bot.send_message(
+        GROUP_CHAT_ID,
+        f"{summary_emoji} *Daily job completato*\n\n"
+        f"✅ {success} video generati\n"
+        f"{'❌ ' + str(failed) + ' falliti' if failed else ''}\n\n"
+        f"_Ricorda gli orari di posting:_\n"
+        + "\n".join(f"• *{t}* → #{r}" for r, t in POSTING_SCHEDULE.items() if r <= len(products)),
+        parse_mode="Markdown",
+    )
+
+
+def _run_scheduled_pipeline(product: dict, rank: int) -> tuple[str, str]:
+    """Synchronous pipeline runner for scheduled job. Returns (video_path, copy_text)."""
+    from pipeline import run_for_product
+    return run_for_product(product, rank=rank, keep_files=True)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 def main():
-    import time
     app = Application.builder().token(TELEGRAM_KEY).build()
+
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("top", cmd_top))
     app.add_handler(CallbackQueryHandler(callback_video, pattern=r"^video:\d+$"))
     app.add_handler(CallbackQueryHandler(callback_delete, pattern=r"^delete:.+$"))
-    log.info("ToolsWhisper bot started — @flaws_snippet_videos_bot")
-    # Retry loop: handles 409 Conflict when another instance is still shutting down
+
+    # Schedule jobs using JobQueue (APScheduler under the hood via PTB)
+    jq: JobQueue = app.job_queue
+
+    # 00:00 UTC — cleanup
+    jq.run_daily(job_cleanup, time=dt_time(0, 0, tzinfo=timezone.utc))
+
+    # 08:30 UTC — daily video batch
+    jq.run_daily(job_daily_videos, time=dt_time(8, 30, tzinfo=timezone.utc))
+
+    log.info("ToolsWhisper bot started — scheduled: 00:00 cleanup, 08:30 videos")
+
     while True:
         try:
             app.run_polling(drop_pending_updates=True, allowed_updates=["message", "callback_query"])
             break
         except Exception as e:
             if "Conflict" in str(e) or "409" in str(e):
-                log.warning("409 Conflict — another instance running, retrying in 10s...")
+                log.warning("409 Conflict — retrying in 10s...")
                 time.sleep(10)
             else:
                 raise
+
 
 if __name__ == "__main__":
     main()

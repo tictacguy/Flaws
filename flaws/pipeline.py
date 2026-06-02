@@ -17,6 +17,7 @@ from playwright_recorder import record
 from remotion_builder import build_and_render
 from voiceover import generate_voiceover, get_voiceover_duration
 from meme_fetcher import fetch_intro_meme
+from media_fetcher import fetch_meme_media
 from color_extractor import extract_dominant_color
 from sfx import download_outro_sfx
 from bedrock import invoke_text
@@ -25,19 +26,35 @@ VIDEOS_BASE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "vid
 REMOTION_PUBLIC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "flaws-remotion", "public"))
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 
-# TikTok hook bank — proven patterns
-HOOK_BANK = [
+# TikTok hook bank — per-rank hooks (index = rank-1, then fallback to generic)
+HOOK_BANK_RANKED = [
+    # rank 1 — the undisputed #1
+    ["This is the #1 tool on Product Hunt today and it is actually insane",
+     "Product Hunt #1 today and bro I get why",
+     "The most upvoted tool today slaps no cap"],
+    # rank 2
+    ["This almost beat the #1 spot today and honestly it should have",
+     "Second most voted today but lowkey the most useful"],
+    # rank 3
+    ["Top 3 on Product Hunt today and nobody is talking about it",
+     "Third place today but this one hits different"],
+    # rank 4
+    ["Top 5 on Product Hunt and this one flew under the radar",
+     "This tool hit top 5 today and I do not understand why nobody talks about it"],
+    # rank 5
+    ["Top 5 today and this one is dangerously underrated",
+     "If you missed this one today you are actually missing out"],
+    # rank 6
+    ["This did not win today but it is the one I am actually keeping",
+     "Not #1 today but lowkey the most useful thing I tested"],
+]
+HOOK_BANK_GENERIC = [
     "I do not understand why nobody talks about this",
     "This tool is dangerously underrated",
-    "I tested 23 tools, this is the only one I still use",
     "If you work on a pc watch this",
     "Nobody will ever tell you about this tool",
-    "I was wasting hours every day until I found this",
-    "The tool professionals do not want you to know about",
     "This saved me 10 hours a week",
     "Save it before they remove it",
-    "This just changed how I work",
-    "You are still doing this manually??",
 ]
 
 COPY_PROMPT = """You are a TikTok/Reels content strategist. Write a post caption in ENGLISH.
@@ -109,7 +126,7 @@ def _download_site_videos(video_urls: list[str], out_dir: str) -> list[str]:
                 # Trim to 2s clip
                 trimmed = path.replace(ext, f"_clip{ext}")
                 subprocess.run(
-                    ["ffmpeg", "-i", path, "-t", "2", "-c", "copy", trimmed, "-y"],
+                    ["ffmpeg", "-i", path, "-t", "2", "-an", "-c:v", "copy", trimmed, "-y"],
                     capture_output=True,
                 )
                 if os.path.exists(trimmed) and os.path.getsize(trimmed) > 10000:
@@ -121,12 +138,9 @@ def _download_site_videos(video_urls: list[str], out_dir: str) -> list[str]:
     return downloaded
 
 
-def _pick_hook(product_name: str, tagline: str) -> str:
-    hook = random.choice(HOOK_BANK)
-    # Replace {tool} placeholder with a generic competitor
-    competitors = ["Notion", "Slack", "Zoom", "Excel", "Google Docs", "Loom"]
-    hook = hook.replace("{tool}", random.choice(competitors))
-    return hook
+def _pick_hook(product_name: str, tagline: str, rank: int = 0) -> str:
+    bank = HOOK_BANK_RANKED[rank - 1] if 1 <= rank <= len(HOOK_BANK_RANKED) else HOOK_BANK_GENERIC
+    return random.choice(bank)
 
 
 def _generate_copy(product: dict, hook: str) -> str:
@@ -142,6 +156,69 @@ def _generate_copy(product: dict, hook: str) -> str:
     except Exception:
         name_lower = product["name"].lower().replace(" ", "")
         return f"{hook}\n\nsave this if you work on a pc\n\n#aitools #productivity #{name_lower}"
+
+
+
+def _sync_scenes_to_voice(scenes: list, captions: list, voice_dur: float):
+    """
+    Assign scene durations based on real WordBoundary timestamps.
+    Voiced scenes (intro, demo, feature, demo_2) each get exactly the time
+    the TTS spends speaking their portion of the script — derived by splitting
+    the voiceover words across scenes in order.
+    Non-voiced scenes (meme_transition, outro) keep their fixed durations.
+    """
+    from script_generator import DURATIONS
+
+    # Apply fixed durations first (will be overwritten for voiced scenes below)
+    for s in scenes:
+        if s.get("type") in DURATIONS:
+            s["duration_s"] = DURATIONS[s["type"]]
+
+    voiced_types = ("intro", "demo", "feature", "demo_2")
+    voiced_scenes = [s for s in scenes if s.get("type") in voiced_types]
+    if not voiced_scenes or not captions:
+        return
+
+    # Total voiced words in the TTS stream
+    total_tokens = len(captions)
+    if total_tokens == 0:
+        return
+
+    # Distribute tokens proportionally by caption word count
+    # This maps each scene to a slice of the captions list
+    word_counts = [max(1, len(s.get("caption", "").split())) for s in voiced_scenes]
+    total_words = sum(word_counts)
+
+    token_idx = 0
+    for i, scene in enumerate(voiced_scenes):
+        is_last = i == len(voiced_scenes) - 1
+        if is_last:
+            # Last voiced scene gets all remaining tokens
+            scene_tokens = captions[token_idx:]
+        else:
+            n_tokens = max(1, round(word_counts[i] / total_words * total_tokens))
+            scene_tokens = captions[token_idx: token_idx + n_tokens]
+            token_idx += n_tokens
+
+        if not scene_tokens:
+            scene["duration_s"] = DURATIONS.get(scene["type"], 3.5)
+            continue
+
+        # Duration = from start of first token to end of last token
+        t_start = scene_tokens[0]["startMs"] / 1000
+        t_end = scene_tokens[-1]["endMs"] / 1000
+        raw_dur = max(t_end - t_start, 1.0)
+
+        # Add a small buffer so the screen doesn't cut away mid-word
+        buffer = 0.4 if scene["type"] in ("demo", "demo_2") else 0.2
+        scene["duration_s"] = round(raw_dur + buffer, 1)
+
+    # Clamp minimums
+    min_dur = {"intro": 2.0, "demo": 4.0, "feature": 3.0, "demo_2": 4.0}
+    for s in voiced_scenes:
+        t = s.get("type", "")
+        if t in min_dur:
+            s["duration_s"] = max(s["duration_s"], min_dur[t])
 
 
 def run():
@@ -173,10 +250,10 @@ def run():
         primary = scraped.get("accent_color", "#6366F1")
         secondary = "#A855F7"
 
-    # Download site video clips
+    # Download site video clips — only for physical products (not software)
     video_urls = scraped.get("video_urls", [])
     site_clips = []
-    if video_urls:
+    if video_urls and scraped.get("is_physical", False):
         print(f"   🎬  Found {len(video_urls)} site video(s), downloading clips...")
         site_clips = _download_site_videos(video_urls, out_dir)
 
@@ -226,13 +303,13 @@ def run():
                     "id": 990 + ci, "type": "video_clip",
                     "duration_s": 2.0, "text_overlay": "",
                     "caption": "", "icon": None, "meme_path": None,
-                    "clip_url": f"http://localhost:19876/{clip_fname}",
+                    "clip_url": clip_fname,
                 })
             print(f"   ✅  {len(site_clips)} site clip(s) inserted")
 
     # Add outro
     composition["scenes"].append({
-        "id": 999, "type": "outro", "duration_s": 5.0,
+        "id": 999, "type": "outro", "duration_s": 2.0,
         "text_overlay": "FOLLOW FOR MORE", "caption": "",
         "icon": None, "meme_path": None,
     })
@@ -243,7 +320,7 @@ def run():
     # 3. Voiceover
     print("\n[3/6] 🎙️  Generating voiceover (Edge TTS)...")
     voice_path = os.path.join(out_dir, "voiceover.mp3")
-    voice_result, voice_captions = generate_voiceover(composition["script"], voice_path)
+    voice_result, voice_captions, _signoff = generate_voiceover(composition["script"], voice_path)
 
     if voice_result:
         voice_dur = get_voiceover_duration(voice_result)
@@ -251,45 +328,91 @@ def run():
         if voice_captions:
             composition["captions"] = voice_captions
             print(f"   ✅  SRT-synced captions: {len(voice_captions)} tokens")
-        # Rescale non-outro scenes to voiceover duration
-        non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
-        non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
-        if non_outro_s > 0:
-            scale_s = voice_dur / non_outro_s
-            for scene in non_outro:
-                scene["duration_s"] = round(scene["duration_s"] * scale_s, 1)
+        # Sync scene durations to voiceover: each scene lasts until its caption words are done
+        if voice_captions:
+            _sync_scenes_to_voice(composition["scenes"], voice_captions, voice_dur)
+            # Hard clamp intro after sync
+            for s in composition["scenes"]:
+                if s.get("type") == "intro":
+                    s["duration_s"] = 2.0
+        else:
+            non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
+            non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
+            if non_outro_s > 0:
+                scale_s = voice_dur / non_outro_s
+                for scene in non_outro:
+                    scene["duration_s"] = round(scene["duration_s"] * scale_s, 1)
         total_s = sum(s.get("duration_s", 5) for s in composition["scenes"])
-        print(f"   Scenes rescaled to {total_s:.1f}s (voiceover: {voice_dur:.1f}s)")
+        print(f"   Scenes synced to voiceover: {total_s:.1f}s total")
     else:
         voice_result = None
 
     with open(os.path.join(out_dir, "composition.json"), "w") as f:
         json.dump(composition, f, indent=2, ensure_ascii=False)
 
-    # 4. Meme transition
-    print("\n[4/6] 😂  Fetching meme transition...")
+    # 4. Meme transition — PNG + Giphy GIF + Pexels clip
+    print("\n[4/6] 😂  Fetching meme media...")
     meme_path_local = os.path.join(out_dir, "assets", "meme_intro.png")
     meme_result = fetch_intro_meme(product["name"], meme_path_local)
+    media_info = fetch_meme_media(product["name"], out_dir, REMOTION_PUBLIC)
+    meme_filename = None
     if meme_result:
         shutil.copy2(meme_result, os.path.join(REMOTION_PUBLIC, "meme_intro.png"))
-        intro_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "intro"), None)
-        if intro_idx is not None:
-            composition["scenes"].insert(intro_idx + 1, {
-                "id": 998, "type": "meme_transition", "duration_s": 2.5,
-                "text_overlay": "", "caption": "", "icon": None, "meme_path": "meme_intro.png",
-            })
-            print("   ✅  Meme transition inserted")
+        meme_filename = "meme_intro.png"
+    # Prefer Giphy GIF or Pexels clip over static PNG if available
+    gif_url = media_info.get("gif_url")  # e.g. "reaction.gif"
+    clip_url = media_info.get("clip_url")  # e.g. "reaction_clip.mp4"
+    intro_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "intro"), None)
+    if intro_idx is not None and (meme_filename or gif_url or clip_url):
+        composition["scenes"].insert(intro_idx + 1, {
+            "id": 998, "type": "meme_transition", "duration_s": 3.0,
+            "text_overlay": "", "caption": "", "icon": None,
+            "meme_path": meme_filename,
+            "gif_url": gif_url,
+            "clip_url": None,  # meme_transition never shows stock clip
+        })
+        sources = [x for x in [meme_filename, gif_url, clip_url] if x]
+        print(f"   ✅  Meme transition: {sources}")
     for scene in composition["scenes"]:
-        if "meme_path" not in scene:
-            scene["meme_path"] = None
+        if "meme_path" not in scene: scene["meme_path"] = None
+        if "gif_url" not in scene: scene["gif_url"] = None
+        if "clip_url" not in scene: scene["clip_url"] = None
 
-    # 5. Record
-    demo_s = sum(s.get("duration_s", 5) for s in composition["scenes"] if s.get("type") == "demo")
-    recording_ms = 16000  # ~13s content after 3s trim
-    print(f"\n[5/6] 🎬 Recording {recording_ms/1000:.0f}s HD...")
+    # 5. Record — two recordings: homepage (demo) + inner page (demo_2)
+    from playwright_recorder import find_inner_page, record_inner, record_continuation
     real_url = resolve_url(product["website"])
+    inner_url = find_inner_page(real_url)
+    is_single_page = inner_url is None
+    if is_single_page:
+        print("   📄  Single-page site — will record upper/lower halves separately")
+    else:
+        print(f"   🔗  Inner page: {inner_url}")
+
+    recording_ms = 19000  # ~10s after 9s trim
+    print(f"\n[5/6] 🎬 Recording homepage ({recording_ms/1000:.0f}s)...")
     video_path = os.path.join(out_dir, "recording.webm")
     record(real_url, video_path, recording_ms)
+
+    print(f"   🎬 Recording {'lower half' if is_single_page else 'inner page'} ({recording_ms/1000:.0f}s)...")
+    video_path_2 = os.path.join(out_dir, "recording_2.webm")
+    if is_single_page:
+        record_continuation(real_url, video_path_2, recording_ms)
+    else:
+        record_inner(inner_url, video_path_2, recording_ms)
+    # Copy recording_2 to remotion public
+    import subprocess as _sp
+    dest_mp4_2 = os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "flaws-remotion", "public")), "recording_2.mp4")
+    _sp.run(["ffmpeg", "-ss", "12", "-i", video_path_2,
+             "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+             "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+             "-c:a", "aac", dest_mp4_2, "-y"],
+            check=True, capture_output=True)
+    print(f"   ✅  recording_2.mp4 ready")
+
+    # Inject demo_2 src into scenes
+    for s in composition["scenes"]:
+        if s.get("type") == "demo_2":
+            s["clip_url"] = "recording_2.mp4"
     # SFX
     sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
     sfx_result = download_outro_sfx(sfx_path)
@@ -303,7 +426,7 @@ def run():
     assets_dir = os.path.join(out_dir, "assets")
     final_video = build_and_render(
         slug, video_path, composition, product, out_dir, assets_dir,
-        voiceover_path=voice_result, sfx_url=sfx_url,
+        voiceover_path=voice_result, sfx_url=sfx_url, signoff_url=None,
     )
     size_mb = os.path.getsize(final_video) / 1024 / 1024
     print(f"\n✅ Done! {final_video} ({size_mb:.1f}MB)")
@@ -323,6 +446,146 @@ def run():
         f.write(f"## Product URL\n\n{product.get('website', '')}\n")
 
     print(f"📝 script.md + copy.md saved")
+
+
+def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tuple[str, str]:
+    """
+    Run the full pipeline for a specific product.
+    rank: 1-6 position on PH (used for hook selection). 0 = unknown.
+    keep_files: if False, removes the output directory after returning paths
+                (caller should read/send the file before it gets cleaned up).
+    Returns (video_path, copy_text).
+    """
+    print(f"\n🚀 [{rank or '?'}] {product['name']} — {product['tagline']}")
+
+    slug = slugify(product["name"])
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir = os.path.join(VIDEOS_BASE, f"{slug}_{timestamp}")
+    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(os.path.join(out_dir, "assets"), exist_ok=True)
+
+    _copy_static_assets()
+
+    # 1. Scrape
+    scraped = scrape(product["website"], out_dir)
+    thumb_path = _download_thumbnail(product, out_dir)
+    if thumb_path and os.path.exists(thumb_path):
+        primary, secondary = extract_dominant_color(thumb_path)
+        scraped["accent_color"] = primary
+        scraped["secondary_color"] = secondary
+    else:
+        primary = scraped.get("accent_color", "#6366F1")
+        secondary = "#A855F7"
+
+    # 2. Script
+    composition = generate(product, scraped)
+    composition["brand"]["primary_color"] = primary
+    composition["brand"]["secondary_color"] = secondary
+    composition["accent_color"] = primary
+    composition["secondary_color"] = secondary
+    composition["scenes"].append({
+        "id": 999, "type": "outro", "duration_s": 2.0,
+        "text_overlay": "FOLLOW FOR MORE", "caption": "",
+        "icon": None, "meme_path": None,
+    })
+
+    # 3. Voiceover
+    voice_path = os.path.join(out_dir, "voiceover.mp3")
+    voice_result, voice_captions, _signoff = generate_voiceover(composition["script"], voice_path)
+    if voice_result:
+        voice_dur = get_voiceover_duration(voice_result)
+        shutil.copy2(voice_result, os.path.join(REMOTION_PUBLIC, "voiceover.mp3"))
+        if voice_captions:
+            composition["captions"] = voice_captions
+        if voice_captions:
+            _sync_scenes_to_voice(composition["scenes"], voice_captions, voice_dur)
+            for s in composition["scenes"]:
+                if s.get("type") == "intro":
+                    s["duration_s"] = 2.0
+        else:
+            non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
+            non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
+            if non_outro_s > 0:
+                for scene in non_outro:
+                    scene["duration_s"] = round(scene["duration_s"] * (voice_dur / non_outro_s), 1)
+
+    # 4. Meme
+    meme_path_local = os.path.join(out_dir, "assets", "meme_intro.png")
+    meme_result = fetch_intro_meme(product["name"], meme_path_local)
+    media_info = fetch_meme_media(product["name"], out_dir, REMOTION_PUBLIC)
+    meme_filename = None
+    if meme_result:
+        shutil.copy2(meme_result, os.path.join(REMOTION_PUBLIC, "meme_intro.png"))
+        meme_filename = "meme_intro.png"
+    gif_url = media_info.get("gif_url")
+    intro_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "intro"), None)
+    if intro_idx is not None and (meme_filename or gif_url):
+        composition["scenes"].insert(intro_idx + 1, {
+            "id": 998, "type": "meme_transition", "duration_s": 3.0,
+            "text_overlay": "", "caption": "", "icon": None,
+            "meme_path": meme_filename, "gif_url": gif_url, "clip_url": None,
+        })
+    for scene in composition["scenes"]:
+        if "meme_path" not in scene: scene["meme_path"] = None
+        if "gif_url" not in scene: scene["gif_url"] = None
+        if "clip_url" not in scene: scene["clip_url"] = None
+
+    # 5. Record
+    from playwright_recorder import find_inner_page, record_inner, record_continuation
+    real_url = resolve_url(product["website"])
+    inner_url = find_inner_page(real_url)
+    recording_ms = 19000
+    video_path = os.path.join(out_dir, "recording.webm")
+    record(real_url, video_path, recording_ms)
+    video_path_2 = os.path.join(out_dir, "recording_2.webm")
+    if inner_url is None:
+        record_continuation(real_url, video_path_2, recording_ms)
+    else:
+        record_inner(inner_url, video_path_2, recording_ms)
+    import subprocess as _sp
+    dest_mp4_2 = os.path.join(REMOTION_PUBLIC, "recording_2.mp4")
+    _sp.run(["ffmpeg", "-ss", "12", "-i", video_path_2,
+             "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+             "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+             "-c:a", "aac", dest_mp4_2, "-y"],
+            check=True, capture_output=True)
+    for s in composition["scenes"]:
+        if s.get("type") == "demo_2":
+            s["clip_url"] = "recording_2.mp4"
+
+    # SFX
+    sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
+    sfx_result = download_outro_sfx(sfx_path)
+    sfx_url = None
+    if sfx_result:
+        shutil.copy2(sfx_result, os.path.join(REMOTION_PUBLIC, "outro_sfx.mp3"))
+        sfx_url = "http://localhost:19876/outro_sfx.mp3"
+
+    # 6. Render
+    assets_dir = os.path.join(out_dir, "assets")
+    final_video = build_and_render(
+        slug, video_path, composition, product, out_dir, assets_dir,
+        voiceover_path=voice_result, sfx_url=sfx_url, signoff_url=None,
+        is_product_of_day=(rank == 1),
+    )
+
+    # Copy text
+    hook = _pick_hook(product["name"], product["tagline"], rank)
+    copy_text = _generate_copy(product, hook)
+
+    if not keep_files:
+        try:
+            shutil.rmtree(out_dir, ignore_errors=True)
+        except Exception:
+            pass
+        return final_video, copy_text
+
+    copy_path = os.path.join(out_dir, "copy.md")
+    with open(copy_path, "w") as f:
+        f.write(f"# TikTok/Reels Copy \u2014 {product['name']}\n\n")
+        f.write(f"## Hook\n\n> {hook}\n\n## Caption\n\n{copy_text}\n")
+
+    return final_video, copy_text
 
 
 if __name__ == "__main__":

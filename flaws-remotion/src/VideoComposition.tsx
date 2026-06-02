@@ -13,7 +13,7 @@ import { FeatureInfographic } from "./FeatureInfographic";
 
 const { fontFamily: DISPLAY_FONT } = loadOutfit();
 const { fontFamily: BODY_FONT } = loadPoppins();
-const COMBINE_MS = 900;
+const COMBINE_MS = 600;
 
 
 export const videoSchema = z.object({
@@ -30,6 +30,8 @@ export const videoSchema = z.object({
   scenes: z.array(z.any()).default([]),
   thumbnailUrl: z.string().optional(),
   sfxUrl: z.string().optional(),
+  signoffUrl: z.string().optional(),
+  isProductOfDay: z.boolean().optional().default(false),
 });
 
 export type VideoProps = z.infer<typeof videoSchema>;
@@ -74,22 +76,24 @@ const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string }> = ({ 
   const frame = useCurrentFrame();
   const { fps, width } = useVideoConfig();
   const timeInMs = (frame / fps) * 1000;
+  const pageText = page.text;
+
+  // Pill entrance spring
   const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 5 });
+
   const fittedText = fitText({
-    fontFamily: DISPLAY_FONT, text: page.text,
-    withinWidth: width * 0.72, textTransform: "uppercase",
+    fontFamily: DISPLAY_FONT, text: pageText,
+    withinWidth: width * 0.82, textTransform: "uppercase",
   });
-  const fontSize = Math.min(88, Math.max(56, fittedText.fontSize));
-  // Pill width = text width + horizontal padding, capped at 78% of screen
-  const pillWidth = Math.min(width * 0.78, fittedText.width + 64);
+  const fontSize = Math.min(72, Math.max(36, fittedText.fontSize));
 
   return (
     <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 320 }}>
       <div style={{
-        background: "rgba(0,0,0,0.78)", backdropFilter: "blur(20px)",
+        background: "rgba(0,0,0,0.82)", backdropFilter: "blur(20px)",
         borderRadius: 16, paddingTop: 14, paddingBottom: 14,
-        paddingLeft: 32, paddingRight: 32,
-        width: pillWidth, overflow: "hidden",
+        paddingLeft: 28, paddingRight: 28,
+        maxWidth: "88%",
         transform: makeTransform([
           scaleTransform(interpolate(enter, [0, 1], [0.92, 1])),
           translateY(interpolate(enter, [0, 1], [20, 0])),
@@ -99,15 +103,27 @@ const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string }> = ({ 
         <div style={{
           fontSize, fontFamily: DISPLAY_FONT, fontWeight: 800,
           textTransform: "uppercase", textAlign: "center",
-          lineHeight: 1.2, letterSpacing: "-0.01em",
-          whiteSpace: "nowrap", overflow: "hidden",
+          lineHeight: 1.25, letterSpacing: "-0.01em",
+          wordBreak: "break-word",
         }}>
           {page.tokens.map((t) => {
-            const active = (t.fromMs - page.startMs) <= timeInMs && (t.toMs - page.startMs) > timeInMs;
+            const relStart = t.fromMs - page.startMs;
+            const relEnd = t.toMs - page.startMs;
+            const active = relStart <= timeInMs && relEnd > timeInMs;
+            // How far into this word's duration we are (0-1)
+            const wordProgress = active
+              ? Math.min(1, (timeInMs - relStart) / Math.max(1, relEnd - relStart))
+              : 0;
+            // Active word: slides in from right + slight scale up
+            const slideX = active ? interpolate(wordProgress, [0, 0.3], [6, 0], { extrapolateRight: "clamp" }) : 0;
+            const wordScale = active ? interpolate(wordProgress, [0, 0.25], [0.85, 1.0], { extrapolateRight: "clamp" }) : 1.0;
             return (
               <span key={t.fromMs} style={{
-                display: "inline", whiteSpace: "pre",
+                display: "inline-block",
+                whiteSpace: "pre",
                 color: active ? highlightColor : "white",
+                transform: `translateX(${slideX}px) scale(${wordScale})`,
+                transition: "color 0.06s ease",
               }}>
                 {t.text}
               </span>
@@ -150,7 +166,8 @@ const IntroScene: React.FC<{
   productName: string; tagline: string;
   primaryColor: string; secondaryColor: string;
   thumbnailUrl?: string; caption: string;
-}> = ({ productName, tagline, primaryColor, secondaryColor, thumbnailUrl }) => {
+  isProductOfDay?: boolean;
+}> = ({ productName, tagline, primaryColor, secondaryColor, thumbnailUrl, isProductOfDay }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -163,6 +180,8 @@ const IntroScene: React.FC<{
   const logoEnter = spring({ frame, fps, config: { damping: 120, stiffness: 80 }, durationInFrames: 22 });
   const nameEnter = spring({ frame: frame - 10, fps, config: { damping: 150 }, durationInFrames: 20 });
   const taglineEnter = spring({ frame: frame - 20, fps, config: { damping: 180 }, durationInFrames: 18 });
+  const badgeEnter = spring({ frame: frame - 28, fps, config: { damping: 160 }, durationInFrames: 18 });
+
   return (
     <AbsoluteFill style={{
       background: `linear-gradient(${angle}deg, ${primaryColor} 0%, ${darkSec} 100%)`,
@@ -170,9 +189,25 @@ const IntroScene: React.FC<{
     }}>
       <Particles color={isLight(primaryColor) ? "#000" : "#fff"} />
 
+      {/* Product of the Day badge — only for rank 1 */}
+      {isProductOfDay && (
+        <div style={{
+          transform: makeTransform([scaleTransform(interpolate(badgeEnter, [0, 1], [0.5, 1]))]),
+          opacity: badgeEnter,
+          width: 320,
+        }}>
+          <img
+            src="http://localhost:19876/product_of_the_day.svg"
+            style={{ width: "100%", height: "auto", objectFit: "contain" }}
+          />
+        </div>
+      )}
+
       {/* Big logo */}
       <div style={{
-        width: 200, height: 200, borderRadius: 44, overflow: "hidden",
+        width: isProductOfDay ? 160 : 200,
+        height: isProductOfDay ? 160 : 200,
+        borderRadius: 44, overflow: "hidden",
         background: "rgba(255,255,255,0.18)", border: "3px solid rgba(255,255,255,0.32)",
         display: "flex", alignItems: "center", justifyContent: "center",
         boxShadow: `0 24px 80px rgba(0,0,0,0.35)`,
@@ -189,7 +224,7 @@ const IntroScene: React.FC<{
 
       {/* Product name */}
       <div style={{
-        fontFamily: DISPLAY_FONT, fontSize: 88, fontWeight: 900,
+        fontFamily: DISPLAY_FONT, fontSize: isProductOfDay ? 72 : 88, fontWeight: 900,
         color: onPrimary, textTransform: "uppercase",
         letterSpacing: "-0.03em", textAlign: "center",
         maxWidth: "82%", lineHeight: 1.0,
@@ -221,30 +256,72 @@ const IntroScene: React.FC<{
 };
 
 
-// ── Meme transition scene — full screen, no crop, no stroke ────────────────────
-const MemeTransition: React.FC<{ memePath: string; primaryColor?: string }> = ({ memePath, primaryColor = "#6366F1" }) => {
+// ── Meme transition — explosion entrance, supports PNG/GIF/video ────────────────
+const MemeTransition: React.FC<{
+  memePath?: string | null;
+  gifUrl?: string | null;
+  clipUrl?: string | null;
+  primaryColor?: string;
+}> = ({ memePath, gifUrl, clipUrl, primaryColor = "#6366F1" }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 8 });
-  const imgEnter = spring({ frame: frame - 4, fps, config: { damping: 160, stiffness: 80 }, durationInFrames: 14 });
-  const darkSec = primaryColor + "cc";
+
+  // Explosion: fast scale overshoot then settle
+  const explode = spring({ frame, fps, config: { damping: 80, stiffness: 400, mass: 0.6 }, durationInFrames: 12 });
+  const settle = spring({ frame: frame - 4, fps, config: { damping: 200 }, durationInFrames: 16 });
+  const mediaScale = interpolate(explode, [0, 1], [0.2, 1.08]) * interpolate(settle, [0, 1], [1, 0.96]);
+
+  // Shockwave rings that emanate outward on entry
+  const ring1 = interpolate(frame, [0, 20], [0, 1.8], { extrapolateRight: "clamp", easing: Easing.out(Easing.quad) });
+  const ring2 = interpolate(frame, [4, 24], [0, 1.8], { extrapolateRight: "clamp", easing: Easing.out(Easing.quad) });
+  const ring1Opacity = interpolate(frame, [0, 20], [0.6, 0], { extrapolateRight: "clamp" });
+  const ring2Opacity = interpolate(frame, [4, 24], [0.4, 0], { extrapolateRight: "clamp" });
+
+  // Pick media: prefer clip > gif > png
+  const hasClip = Boolean(clipUrl);
+  const hasGif = Boolean(gifUrl);
+  const hasPng = Boolean(memePath);
+  const darkSec = primaryColor + "bb";
 
   return (
     <AbsoluteFill style={{
       background: `linear-gradient(145deg, ${primaryColor} 0%, ${darkSec} 100%)`,
       justifyContent: "center", alignItems: "center",
-      opacity: enter,
+      opacity: interpolate(frame, [0, 5], [0, 1], { extrapolateRight: "clamp" }),
     }}>
-      {/* Meme image — large, no border, no crop */}
+      {/* Shockwave rings */}
+      <AbsoluteFill style={{ justifyContent: "center", alignItems: "center", pointerEvents: "none" }}>
+        <div style={{
+          width: 600, height: 600, borderRadius: "50%",
+          border: `4px solid rgba(255,255,255,0.5)`,
+          transform: `scale(${ring1})`, opacity: ring1Opacity, position: "absolute",
+        }} />
+        <div style={{
+          width: 600, height: 600, borderRadius: "50%",
+          border: `3px solid rgba(255,255,255,0.3)`,
+          transform: `scale(${ring2})`, opacity: ring2Opacity, position: "absolute",
+        }} />
+      </AbsoluteFill>
+
+      {/* Media content with explosion scale */}
       <div style={{
-        width: "92%", maxHeight: "80%",
-        transform: makeTransform([scaleTransform(interpolate(imgEnter, [0, 1], [0.7, 1]))]),
-        opacity: imgEnter,
+        width: "92%", maxHeight: "82%",
+        transform: `scale(${mediaScale})`,
+        display: "flex", justifyContent: "center", alignItems: "center",
       }}>
-        <img
-          src={"http://localhost:19876/" + memePath}
-          style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }}
-        />
+        {(hasClip || hasGif) && (
+          <OffthreadVideo
+            src={"http://localhost:19876/" + (clipUrl ?? gifUrl ?? "")}
+            style={{ width: "100%", height: "auto", objectFit: "contain", borderRadius: 20 }}
+            muted
+          />
+        )}
+        {!hasClip && !hasGif && hasPng && (
+          <img
+            src={"http://localhost:19876/" + memePath}
+            style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }}
+          />
+        )}
       </div>
     </AbsoluteFill>
   );
@@ -253,13 +330,17 @@ const MemeTransition: React.FC<{ memePath: string; primaryColor?: string }> = ({
 // ── Demo scene ────────────────────────────────────────────────────────────────
 const DemoScene: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
-  const enter = spring({ frame, fps: 30, config: { damping: 200 }, durationInFrames: 10 });
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 10 });
   return (
     <AbsoluteFill style={{
       transform: makeTransform([scaleTransform(interpolate(enter, [0, 1], [1.04, 1]))]),
       opacity: enter,
     }}>
-      <OffthreadVideo style={{ objectFit: "cover", width: "100%", height: "100%" }} src={src} />
+      <OffthreadVideo
+        style={{ objectFit: "cover", width: "100%", height: "100%" }}
+        src={src}
+      />
       <AbsoluteFill style={{
         background: "linear-gradient(to bottom, transparent 58%, rgba(0,0,0,0.72) 100%)",
         pointerEvents: "none",
@@ -330,7 +411,7 @@ const MediaGallery: React.FC<{
 };
 
 // ── Outro scene — Flaws branding ───────────────────────────────────────────────
-const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string }> = ({ primaryColor, sfxUrl }) => {
+const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string; signoffUrl?: string }> = ({ primaryColor, sfxUrl, signoffUrl }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
@@ -341,8 +422,8 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string }> = ({ prima
 
   return (
     <AbsoluteFill style={{ backgroundColor: "#080810", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 32 }}>
-      {/* SFX plays at start of outro */}
-      {sfxUrl && <Audio src={sfxUrl} volume={0.7} />}
+      {/* Sign-off voiceover plays over the outro */}
+      {signoffUrl && <Audio src={signoffUrl} volume={1.0} />}
 
       {/* Background image */}
       <AbsoluteFill style={{ opacity: interpolate(bgEnter, [0, 1], [0, 0.35]) }}>
@@ -377,17 +458,44 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string }> = ({ prima
         Thanks fellas!
       </div>
 
-      {/* Follow pill */}
+      {/* CTA pills */}
       <div style={{
-        background: `${primaryColor}33`,
-        border: `1.5px solid ${primaryColor}88`,
-        borderRadius: 100,
-        paddingTop: 14, paddingBottom: 14, paddingLeft: 40, paddingRight: 40,
+        display: "flex", flexDirection: "column", alignItems: "center", gap: 16,
         transform: makeTransform([translateY(interpolate(followEnter, [0, 1], [24, 0]))]),
         opacity: followEnter,
       }}>
-        <div style={{ fontFamily: BODY_FONT, fontSize: 32, fontWeight: 600, color: primaryColor }}>
-          Follow @ToolsWhisper for daily reviews
+        {/* Like & Comment CTA */}
+        <div style={{
+          background: "rgba(255,255,255,0.1)",
+          border: "1.5px solid rgba(255,255,255,0.25)",
+          borderRadius: 100,
+          paddingTop: 12, paddingBottom: 12, paddingLeft: 36, paddingRight: 36,
+        }}>
+          <div style={{ fontFamily: BODY_FONT, fontSize: 30, fontWeight: 600, color: "white", textAlign: "center" }}>
+            ❤️ Like if you learned something new
+          </div>
+        </div>
+        {/* Follow CTA — white pill like the others */}
+        <div style={{
+          background: "rgba(255,255,255,0.1)",
+          border: "1.5px solid rgba(255,255,255,0.25)",
+          borderRadius: 100,
+          paddingTop: 12, paddingBottom: 12, paddingLeft: 36, paddingRight: 36,
+        }}>
+          <div style={{ fontFamily: BODY_FONT, fontSize: 30, fontWeight: 600, color: "white", textAlign: "center" }}>
+            🔔 Follow @ToolsWhisper for daily tools
+          </div>
+        </div>
+        {/* Comment CTA */}
+        <div style={{
+          background: "rgba(255,255,255,0.07)",
+          border: "1px solid rgba(255,255,255,0.15)",
+          borderRadius: 100,
+          paddingTop: 10, paddingBottom: 10, paddingLeft: 32, paddingRight: 32,
+        }}>
+          <div style={{ fontFamily: BODY_FONT, fontSize: 26, fontWeight: 500, color: "rgba(255,255,255,0.75)", textAlign: "center" }}>
+            💬 Comment the next tool to review
+          </div>
         </div>
       </div>
     </AbsoluteFill>
@@ -397,7 +505,8 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string }> = ({ prima
 // ── Main composition ──────────────────────────────────────────────────────────
 export const VideoComposition: React.FC<VideoProps> = ({
   src, captions, productName, tagline,
-  primaryColor, secondaryColor, durationInFrames, scenes, thumbnailUrl, sfxUrl,
+  primaryColor, secondaryColor, durationInFrames, scenes, thumbnailUrl, sfxUrl, signoffUrl,
+  isProductOfDay,
 }) => {
   const { fps } = useVideoConfig();
   const safeScenes = (scenes ?? []).filter((s) => s.type !== "cta");
@@ -419,6 +528,7 @@ export const VideoComposition: React.FC<VideoProps> = ({
                   secondaryColor={secondaryColor}
                   thumbnailUrl={thumbnailUrl}
                   caption={scene.caption ?? ""}
+                  isProductOfDay={isProductOfDay}
                 />
               </Series.Sequence>
             );
@@ -428,17 +538,22 @@ export const VideoComposition: React.FC<VideoProps> = ({
             return (
               <Series.Sequence key={scene.id} durationInFrames={dur}>
                 <MemeTransition
-                  memePath={scene.meme_path ?? "meme_intro.png"}
+                  memePath={scene.meme_path ?? undefined}
+                  gifUrl={scene.gif_url ?? undefined}
+                  clipUrl={scene.clip_url ?? undefined}
                   primaryColor={primaryColor}
                 />
               </Series.Sequence>
             );
           }
 
-          if (scene.type === "demo") {
+          if (scene.type === "demo" || scene.type === "demo_2") {
+            const demoSrc = scene.type === "demo_2" && scene.clip_url
+              ? "http://localhost:19876/" + scene.clip_url
+              : src;
             return (
               <Series.Sequence key={scene.id} durationInFrames={dur}>
-                <DemoScene src={src} />
+                <DemoScene src={demoSrc} />
               </Series.Sequence>
             );
           }
@@ -465,7 +580,7 @@ export const VideoComposition: React.FC<VideoProps> = ({
           if (scene.type === "outro") {
             return (
               <Series.Sequence key={scene.id} durationInFrames={dur}>
-                <OutroScene primaryColor={primaryColor} sfxUrl={sfxUrl} />
+                <OutroScene primaryColor={primaryColor} sfxUrl={sfxUrl} signoffUrl={signoffUrl} />
               </Series.Sequence>
             );
           }

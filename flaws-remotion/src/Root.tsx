@@ -20,6 +20,7 @@ export const RemotionRoot: React.FC = () => (
       scenes: [],
       thumbnailUrl: "",
       sfxUrl: "",
+      signoffUrl: "",
     }}
   />
 );

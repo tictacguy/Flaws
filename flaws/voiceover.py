@@ -59,41 +59,170 @@ def _srt_to_captions(srt: str) -> list[dict]:
     return result
 
 
-async def _generate(script: str, mp3_path: str) -> list[dict]:
-    import edge_tts
-    tts = edge_tts.Communicate(script, voice=VOICE, rate="+8%")
-    submaker = edge_tts.SubMaker()
-    audio_chunks = []
+SIGNOFF_PHRASES = [
+    "ToolsWhisper out",
+    "your boy ToolsWhisper",
+    "ToolsWhisper, saving",
+    "that is all from ToolsWhisper",
+    "that's all from ToolsWhisper",
+    "stay sharp, ToolsWhisper",
+    "ToolsWhisper signing off",
+]
 
+
+def _split_at_signoff(script: str) -> tuple[str, str]:
+    """Split script into (main_body, signoff). Returns (full_script, '') if no signoff found."""
+    for phrase in SIGNOFF_PHRASES:
+        idx = script.lower().find(phrase.lower())
+        if idx > 0:
+            return script[:idx].rstrip(), script[idx:]
+    return script, ""
+
+
+async def _tts_to_bytes(text: str) -> tuple[bytes, list]:
+    """Generate TTS audio and SRT captions for a text snippet."""
+    import edge_tts
+    tts = edge_tts.Communicate(text, voice=VOICE, rate="+8%", boundary="WordBoundary")
+    word_events = []
+    chunks = []
     async for chunk in tts.stream():
         if chunk["type"] == "audio":
-            audio_chunks.append(chunk["data"])
-        else:
-            submaker.feed(chunk)
+            chunks.append(chunk["data"])
+        elif chunk["type"] == "WordBoundary":
+            word_events.append(chunk)
+    audio = b"".join(chunks)
+    # Build word-level captions directly from WordBoundary events
+    # offset and duration are in 100-nanosecond units
+    captions = []
+    for i, w in enumerate(word_events):
+        start_ms = w["offset"] // 10000
+        end_ms = start_ms + w["duration"] // 10000
+        word = w["text"]
+        # Sentence boundary: gap > 300ms from previous word END, or first word,
+        # or the previous token ended with sentence-ending punctuation (.!?)
+        prev_end_ms = (word_events[i-1]["offset"] // 10000 + word_events[i-1]["duration"] // 10000) if i > 0 else 0
+        prev_word = word_events[i-1]["text"].rstrip() if i > 0 else ""
+        is_new_sentence = (
+            i == 0
+            or (start_ms - prev_end_ms) > 300
+            or prev_word[-1:] in "."
+            or prev_word[-1:] in "!?"
+        )
+        token = word if is_new_sentence else f" {word}"
+        captions.append({
+            "text": token,
+            "startMs": start_ms,
+            "endMs": end_ms,
+            "timestampMs": start_ms,
+            "confidence": 1.0,
+        })
+    # Fallback to SRT if no WordBoundary events received
+    if not captions:
+        submaker = edge_tts.SubMaker()
+        for chunk in []:  # submaker already fed above, but empty
+            pass
+        tts2 = edge_tts.Communicate(text, voice=VOICE, rate="+8%")
+        submaker2 = edge_tts.SubMaker()
+        async for chunk in tts2.stream():
+            if chunk["type"] != "audio":
+                submaker2.feed(chunk)
+        captions = _srt_to_captions(submaker2.get_srt())
+    return audio, captions
 
-    with open(mp3_path, "wb") as f:
-        for c in audio_chunks:
-            f.write(c)
 
-    srt = submaker.get_srt()
-    return _srt_to_captions(srt)
+async def _generate(script: str, mp3_path: str) -> list[dict]:
+    import edge_tts
+    main_body = script  # no signoff split - full script as one voiceover
+    if False:  # disabled
+        # Generate main body and sign-off separately, add 0.8s silence between
+        main_audio, main_captions = await _tts_to_bytes(main_body)
+        signoff_audio, _signoff_caps = await _tts_to_bytes(signoff)
+
+        # Write parts to temp files and concatenate with ffmpeg
+        import tempfile, subprocess as _sp
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f1:
+            f1.write(main_audio)
+            tmp_main = f1.name
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f2:
+            f2.write(signoff_audio)
+            tmp_signoff = f2.name
+
+        # Create 0.8s silence mp3
+        tmp_silence = tmp_main + "_silence.mp3"
+        _sp.run(["ffmpeg", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+                 "-t", "0.8", "-q:a", "9", "-acodec", "libmp3lame", tmp_silence, "-y"],
+                capture_output=True)
+
+        # Concatenate: main + silence + signoff
+        with tempfile.NamedTemporaryFile(mode='w', suffix=".txt", delete=False) as flist:
+            flist.write(f"file '{tmp_main}'\nfile '{tmp_silence}'\nfile '{tmp_signoff}'\n")
+            tmp_list = flist.name
+        _sp.run(["ffmpeg", "-f", "concat", "-safe", "0", "-i", tmp_list,
+                 "-c", "copy", mp3_path, "-y"], capture_output=True)
+        for f in [tmp_main, tmp_signoff, tmp_silence, tmp_list]:
+            try: os.unlink(f)
+            except: pass
+
+        # Captions from main body (already word-level from WordBoundary)
+        # main_srt is now a list[dict] of captions
+        captions = main_captions  # word-level, precise timing
+    else:
+        audio_bytes, captions = await _tts_to_bytes(script)
+        with open(mp3_path, "wb") as f:
+            f.write(audio_bytes)
+
+    return captions
 
 
-def generate_voiceover(script: str, output_path: str) -> tuple[str | None, list[dict]]:
+def _shift_srt(srt: str, offset_ms: int) -> str:
+    """Shift all timestamps in an SRT string by offset_ms milliseconds."""
+    import re
+    def shift_time(m):
+        def to_ms(t):
+            h, mn, rest = t.split(":")
+            s, ms = rest.split(",")
+            return int(h)*3600000 + int(mn)*60000 + int(s)*1000 + int(ms)
+        def from_ms(ms):
+            h = ms // 3600000; ms %= 3600000
+            mn = ms // 60000; ms %= 60000
+            s = ms // 1000; ms %= 1000
+            return f"{h:02d}:{mn:02d}:{s:02d},{ms:03d}"
+        s1 = to_ms(m.group(1)) + offset_ms
+        s2 = to_ms(m.group(2)) + offset_ms
+        return f"{from_ms(s1)} --> {from_ms(s2)}"
+    return re.sub(r"(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})", shift_time, srt)
+def generate_voiceover(script: str, output_path: str) -> tuple[str | None, list[dict], str | None]:
     """
-    Generate voiceover with sentence-accurate caption timing.
-    Returns (mp3_path, captions) or (None, []).
+    Generate voiceover. Splits main body and sign-off.
+    Main body plays over video scenes.
+    Sign-off plays over the outro separately.
+    Returns (main_mp3, captions, signoff_mp3) — signoff_mp3 may be None.
     """
     try:
         mp3_path = output_path.replace(".wav", ".mp3")
-        captions = asyncio.run(_generate(script, mp3_path))
-        size_kb = os.path.getsize(mp3_path) // 1024
+        signoff_path = mp3_path.replace(".mp3", "_signoff.mp3")
+
+        main_body, signoff = _split_at_signoff(script)
+
+        # Generate main body only (no silence/signoff appended)
+        main_audio, captions = asyncio.run(_tts_to_bytes(main_body))
+        with open(mp3_path, "wb") as f:
+            f.write(main_audio)
+
+        # Generate sign-off separately
+        signoff_result = None  # signoff removed - full script in main voiceover
+
         dur = get_voiceover_duration(mp3_path)
+        size_kb = os.path.getsize(mp3_path) // 1024
         print(f"   🎙️  Voiceover: {size_kb}KB, {dur:.1f}s, {len(captions)} tokens — {VOICE}")
-        return mp3_path, captions
+        if signoff_result:
+            so_dur = get_voiceover_duration(signoff_result)
+            print(f"   🎙️  Sign-off: {so_dur:.1f}s (plays over outro)")
+        return mp3_path, captions, signoff_result
     except Exception as e:
         print(f"   ⚠️  Edge TTS failed: {e}")
-        return _gtts_fallback(script, output_path), []
+        fb = _gtts_fallback(script, output_path)
+        return fb, [], None
 
 
 def _gtts_fallback(script: str, output_path: str) -> str | None:

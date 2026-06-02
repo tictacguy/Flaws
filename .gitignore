@@ -16,6 +16,8 @@ flaws-remotion/public/thumbnail.jpg
 flaws-remotion/public/meme_*.png
 flaws-remotion/public/asset_*.jpg
 flaws-remotion/public/asset_*.png
+flaws-remotion/public/asset_*.gif
+flaws-remotion/public/reaction.gif
 flaws-remotion/public/site_clip_*
 flaws-remotion/out/
 
@@ -50,3 +52,4 @@ env/
 *.mp4
 *.mp3
 *.wav
+flaws-remotion/src/FeatureInfographic.tsx.bak

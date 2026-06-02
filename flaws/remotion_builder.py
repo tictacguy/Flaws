@@ -50,8 +50,7 @@ def _serve_dir(directory: str, port: int):
     raise RuntimeError("No free port found")
 
 
-def _convert_to_mp4(webm: str, mp4: str, trim_s: float = 3.0):
-    # Trim + scale to 1080x1920 in one pass (re-encoding = frame-accurate trim)
+def _convert_to_mp4(webm: str, mp4: str, trim_s: float = 0.0):
     subprocess.run(
         ["ffmpeg", "-ss", str(trim_s), "-i", webm,
          "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
@@ -128,6 +127,7 @@ def _write_root(project_dir: str):
         '      scenes: [],\n'
         '      thumbnailUrl: "",\n'
         '      sfxUrl: "",\n'
+        '      signoffUrl: "",\n'
         '    }}\n'
         '  />\n'
         ');\n'
@@ -210,6 +210,8 @@ def build_and_render(
     assets_dir: str,
     voiceover_path: str | None = None,
     sfx_url: str | None = None,
+    signoff_url: str | None = None,
+    is_product_of_day: bool = False,
 ) -> str:
     public_dir = os.path.join(REMOTION_PROJECT, "public")
     os.makedirs(public_dir, exist_ok=True)
@@ -225,7 +227,10 @@ def build_and_render(
     _caps = composition.get("captions", [])
     _voice_s = (_caps[-1].get("endMs", 0) / 1000) if _caps else 0
     _non_outro_s = sum(s.get("duration_s", 5) for s in _scenes if s.get("type") not in ("cta", "outro"))
-    duration_frames = int((_voice_s + _outro_s) * 30) if _voice_s > 0 else int((_non_outro_s + _outro_s) * 30)
+    # durationInFrames: voiced scenes + outro (meme transition is bonus, not counted)
+    _voiced_s = sum(s.get("duration_s", 5) for s in _scenes if s.get("type") not in ("cta", "outro", "meme_transition"))
+    # Total video = sum of all scenes
+    duration_frames = int(sum(s.get("duration_s", 2) for s in _scenes) * 30)
 
     # Copy product assets to public
     if os.path.isdir(assets_dir):
@@ -237,25 +242,23 @@ def build_and_render(
                     os.path.join(public_dir, f"asset_{i}{ext}"),
                 )
 
+    # Copy product_of_the_day SVG if needed
+    if is_product_of_day:
+        svg_src = os.path.join(os.path.dirname(__file__), "static", "product_of_the_day.svg")
+        if os.path.exists(svg_src):
+            shutil.copy2(svg_src, os.path.join(public_dir, "product_of_the_day.svg"))
+
     # Generate component via coding model
     # Always use fallback for main composition
     comp_path = os.path.join(REMOTION_PROJECT, "src", "VideoComposition.tsx")
     shutil.copy2(FALLBACK_TSX, comp_path)
 
+
     # Coding model generates ONLY the FeatureInfographic
+    print("   📋  Using fixed infographic templates (5 variants)...")
     infographic_path = os.path.join(REMOTION_PROJECT, "src", "FeatureInfographic.tsx")
-    try:
-        infographic_code = generate_feature_infographic(composition, product)
-        with open(infographic_path, "w") as f:
-            f.write(infographic_code)
-        with open(os.path.join(output_dir, "FeatureInfographic.tsx"), "w") as f:
-            f.write(infographic_code)
-    except Exception as e:
-        print(f"   ⚠️  Infographic codegen error ({e.__class__.__name__}), using placeholder")
-        # placeholder already exists, nothing to do
 
     _write_root(REMOTION_PROJECT)
-
     brand = composition.get("brand", {})
     server, port = _serve_dir(public_dir, SERVE_PORT)
 
@@ -270,50 +273,47 @@ def build_and_render(
         "scenes": [s for s in composition.get("scenes", []) if s.get("type") != "cta"],
         "thumbnailUrl": f"http://localhost:{port}/thumbnail.jpg" if os.path.exists(os.path.join(public_dir, "thumbnail.jpg")) else "",
         "sfxUrl": sfx_url or "",
+        "signoffUrl": signoff_url or "",
+        "isProductOfDay": is_product_of_day,
     }
 
     out_mp4 = os.path.join(output_dir, f"{product_slug}.mp4")
 
     try:
-        print("   🎬  Rendering (with iterative fix loop on infographic)...")
+        print("   🎬  Rendering...")
         success = _try_render_with_fix(infographic_path, props, out_mp4)
-
         if not success:
-            print("   🔄  Using placeholder infographic...")
-            # Restore placeholder (already on disk from FeatureInfographic.tsx)
+            print("   🔄  Placeholder infographic fallback...")
             result = _render(REMOTION_PROJECT, out_mp4, props)
             if result.returncode != 0:
-                raise RuntimeError(f"Render failed:\n{result.stderr[-600:]}")
-            print("   ✅  Rendered with placeholder infographic")
+                raise RuntimeError("Render failed: " + result.stderr[-600:])
+            print("   ✅  Rendered with placeholder")
     finally:
         server.shutdown()
 
-    # Mix voiceover into final video
+    # Mix voiceover WITH existing Remotion audio (signoff + sfx already in video)
     if voiceover_path and os.path.exists(voiceover_path):
         mixed_mp4 = out_mp4.replace(".mp4", "_voiced.mp4")
-        # Use amerge/amix to handle cases where video may or may not have audio
         result = subprocess.run([
             "ffmpeg", "-i", out_mp4, "-i", voiceover_path,
-            "-filter_complex", "[1:a]apad[a]",
-            "-map", "0:v:0", "-map", "[a]",
+            "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:weights=1 1[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            "-shortest", mixed_mp4, "-y",
+            mixed_mp4, "-y",
         ], capture_output=True, text=True)
         if result.returncode == 0:
             os.replace(mixed_mp4, out_mp4)
             print("   🎙️  Voiceover mixed into video")
         else:
-            # Fallback: simple overlay
             result2 = subprocess.run([
                 "ffmpeg", "-i", out_mp4, "-i", voiceover_path,
-                "-c:v", "copy", "-c:a", "aac",
-                "-map", "0:v", "-map", "1:a",
+                "-filter_complex", "[1:a]apad[a]",
+                "-map", "0:v:0", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
                 "-shortest", mixed_mp4, "-y",
             ], capture_output=True, text=True)
             if result2.returncode == 0:
                 os.replace(mixed_mp4, out_mp4)
-                print("   🎙️  Voiceover mixed into video")
-            else:
-                print(f"   ⚠️  Voiceover mix failed: {result2.stderr[-150:]}")
+                print("   🎙️  Voiceover mixed (fallback)")
 
     return out_mp4
