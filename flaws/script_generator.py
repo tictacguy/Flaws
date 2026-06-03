@@ -273,8 +273,9 @@ def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict
     # Adjust script length based on whether we have a second recording
     # Voiceover budget: total(32s) - outro(2s) - meme(2s) = 28s available
     voice_budget_s = _voiceover_budget(has_second_page)
-    # Edge TTS ~3.3 w/s, target 70-75 words with 80% margin
+    # Edge TTS ~3.3 w/s with natural pauses, target 70-75 words
     max_words = int(voice_budget_s * 3.3 * 0.81)
+    max_words = min(max_words, 75)
     word_target = f"{max_words - 5}-{max_words}"
     sec_target = f"{voice_budget_s - 4:.0f}-{voice_budget_s - 1:.0f}"
 

@@ -399,6 +399,14 @@ def _sync_scenes_to_voice(
         if t in min_dur:
             s["duration_s"] = max(s["duration_s"], min_dur[t])
 
+    # Extend outro if voiceover is longer than total scene duration
+    total_scene_dur = sum(s.get("duration_s", 2) for s in scenes)
+    if voice_dur > total_scene_dur:
+        gap = voice_dur - total_scene_dur + 0.5  # 0.5s buffer after voice ends
+        outro = next((s for s in scenes if s.get("type") == "outro"), None)
+        if outro:
+            outro["duration_s"] = round(outro["duration_s"] + gap, 1)
+
 
 def run():
     print("🔍 Fetching top launch from Product Hunt...")

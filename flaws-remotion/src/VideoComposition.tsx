@@ -103,7 +103,7 @@ const Particles: React.FC<{ color: string; count?: number }> = ({ color, count =
 const SubtitlePage: React.FC<{ page: SubPage; highlightColor: string; pageStartFrame: number }> = ({ page, highlightColor, pageStartFrame }) => {
   const frame = useCurrentFrame();
   const { fps, width } = useVideoConfig();
-  const timeInMs = ((frame + pageStartFrame) / fps) * 1000;
+  const timeInMs = ((frame + pageStartFrame) / fps) * 1000 - (1000 / fps / 2); // half-frame offset to compensate rounding
   const pageText = page.tokens.map(t => t.text).join('');
 
   const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 5 });
@@ -783,7 +783,6 @@ export const VideoComposition: React.FC<VideoProps> = ({
           );
         })}
       </Series>
-      <SubtitleOverlay captions={captions} primaryColor={primaryColor} durationInFrames={durationInFrames} />
       {(faahMoments ?? []).map((ms, i) => (
         <FaahSfx key={i} momentMs={ms} />
       ))}

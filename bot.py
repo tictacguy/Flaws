@@ -63,10 +63,12 @@ REMOTION_PUBLIC = os.path.abspath(os.path.join(os.path.dirname(__file__), "flaws
 
 # Artefact filenames in remotion/public that are re-generated each run and safe to delete
 REMOTION_ARTEFACTS = [
-    "recording.mp4", "recording.webm", "recording_2.mp4", "recording_2.webm",
     "voiceover.mp3", "signoff.mp3", "meme_intro.png", "reaction.gif",
     "reaction.mp4", "reaction_clip.mp4", "thumbnail.jpg", "outro_sfx.mp3",
-    "product_of_the_day.svg",
+    "product_of_the_day.svg", "Voicy_FAAH.mp3",
+    "ph_video.mp4", "ph_img_0.png", "ph_img_0.jpg",
+    "ph_img_1.png", "ph_img_1.jpg", "ph_img_2.png", "ph_img_2.jpg",
+    "ph_img_3.png", "ph_img_3.jpg", "ph_img_4.png", "ph_img_4.jpg",
 ]
 REMOTION_ARTEFACT_GLOBS = ["asset_*.jpg", "asset_*.png", "asset_*.gif", "asset_*.webp",
                             "site_clip_*.mp4", "product_*.jpg", "product_*.png"]
