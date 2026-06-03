@@ -57,15 +57,26 @@ REMOTION_ARTEFACTS = [
 REMOTION_ARTEFACT_GLOBS = ["asset_*.jpg", "asset_*.png", "asset_*.gif", "asset_*.webp",
                             "site_clip_*.mp4", "product_*.jpg", "product_*.png"]
 
-# Posting schedule: rank → UTC time label shown in Telegram caption
-POSTING_SCHEDULE = {
-    1: "12:00 UTC",
-    2: "13:30 UTC",
-    3: "15:00 UTC",
-    4: "18:30 UTC",
-    5: "20:30 UTC",
-    6: "22:00 UTC",
+# Posting schedule: rank → UTC hour/minute tuples, displayed in Italian time
+_POSTING_UTC = {
+    1: (12, 0),
+    2: (13, 30),
+    3: (15, 0),
+    4: (18, 30),
+    5: (20, 30),
+    6: (22, 0),
 }
+
+def _posting_label(rank: int) -> str:
+    """Return posting time converted to Italian local time (handles DST automatically)."""
+    utc_h, utc_m = _POSTING_UTC.get(rank, (0, 0))
+    from datetime import datetime
+    utc_dt = datetime.now(timezone.utc).replace(hour=utc_h, minute=utc_m, second=0, microsecond=0)
+    it_dt = utc_dt.astimezone(ROME_TZ)
+    return it_dt.strftime("%H:%M")
+
+# Keep POSTING_SCHEDULE for backwards compat but populate dynamically
+POSTING_SCHEDULE = {r: _posting_label(r) for r in _POSTING_UTC}
 
 
 def _is_allowed(update) -> bool:
@@ -307,7 +318,7 @@ def _run_pipeline_manual(product: dict, rank: int, progress_cb) -> tuple[str, st
 async def job_cleanup(ctx: ContextTypes.DEFAULT_TYPE):
     log.info("🧹 Cleanup job started")
     if GROUP_CHAT_ID:
-        await ctx.bot.send_message(GROUP_CHAT_ID, "🧹 *Pulizia notturna avviata* (00:00 UTC)\nElimino video e artefatti della giornata...", parse_mode="Markdown")
+        await ctx.bot.send_message(GROUP_CHAT_ID, "🧹 *Pulizia notturna avviata* (00:00 ora italiana)\nElimino video e artefatti della giornata...", parse_mode="Markdown")
 
     deleted_mb = 0.0
     errors = []
@@ -362,7 +373,7 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
 
     await ctx.bot.send_message(
         GROUP_CHAT_ID,
-        "🚀 *Daily video job avviato* (08:30 UTC)\n\nFetch top 6 di ieri da Product Hunt...",
+        "🚀 *Daily video job avviato* (08:30 ora italiana)\n\nFetch top 6 di ieri da Product Hunt...",
         parse_mode="Markdown",
     )
 
@@ -412,7 +423,7 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
                 f"🏆 *#{rank} di ieri su Product Hunt*",
                 f"*{product['name']}* — _{product['tagline']}_",
                 "",
-                f"📅 Postalo alle *{posting_time}*",
+                f"📅 Postalo alle *{posting_time}* (ora italiana)",
             ]
 
             with open(video_path, "rb") as vf:
