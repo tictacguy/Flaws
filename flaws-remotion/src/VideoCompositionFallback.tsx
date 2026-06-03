@@ -17,6 +17,10 @@ import { FeatureInfographic } from "./FeatureInfographic";
 const { fontFamily: DISPLAY_FONT } = loadOutfit("normal", { weights: ["700", "800", "900"], subsets: ["latin"] });
 const { fontFamily: BODY_FONT } = loadPoppins("normal", { weights: ["400", "500", "600"], subsets: ["latin"] });
 
+// TikTok safe zone (5% crop each side)
+const SH = 60;  // horizontal
+const SV = 100; // vertical
+
 // ── Caption page builder — splits on sentence boundaries (no leading space = new page) ──────
 type CaptionToken = { text: string; startMs: number; endMs: number; timestampMs: number; confidence: number };
 type SubPage = { startMs: number; endMs: number; tokens: { text: string; fromMs: number; toMs: number }[] };
@@ -111,12 +115,12 @@ const SubtitlePage: React.FC<{ page: SubPage; highlightColor: string; pageStartF
   const fontSize = Math.min(72, Math.max(36, fittedText.fontSize));
 
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 320 }}>
+    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 380 }}>
       <div style={{
         background: "rgba(0,0,0,0.82)", backdropFilter: "blur(20px)",
         borderRadius: 16, paddingTop: 14, paddingBottom: 14,
         paddingLeft: 28, paddingRight: 28,
-        maxWidth: "88%",
+        maxWidth: `calc(100% - ${SH * 2}px)`,
         transform: makeTransform([
           scaleTransform(interpolate(enter, [0, 1], [0.92, 1])),
           translateY(interpolate(enter, [0, 1], [20, 0])),
@@ -207,6 +211,7 @@ const IntroScene: React.FC<{
     <AbsoluteFill style={{
       background: `linear-gradient(${angle}deg, ${primaryColor} 0%, ${darkSec} 100%)`,
       justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 28,
+      paddingLeft: SH, paddingRight: SH, paddingTop: SV, paddingBottom: SV,
     }}>
       <Particles color={isLight(primaryColor) ? "#000" : "#fff"} />
 
@@ -331,7 +336,7 @@ const MemeTransition: React.FC<{
 
       {/* Media content with explosion scale */}
       <div style={{
-        width: "92%", maxHeight: "82%",
+        width: `calc(100% - ${SH * 2}px)`, maxHeight: `calc(100% - ${SV * 2}px)`,
         transform: `scale(${mediaScale})`,
         display: "flex", justifyContent: "center", alignItems: "center",
       }}>
@@ -505,7 +510,7 @@ const PHMediaScene: React.FC<{
 
       {/* Pills — absolute, left side, just above the image top edge */}
       <div style={{
-        position: "absolute", bottom: 1290, left: 32,
+        position: "absolute", bottom: 1360, left: SH,
         display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start",
         transform: `translateY(${interpolate(statsEnter, [0, 1], [20, 0])}px)`,
         opacity: statsEnter,
@@ -549,7 +554,7 @@ const PHMediaScene: React.FC<{
 
       {/* Dot indicators */}
       {displayImages.length > 1 && (
-        <div style={{ position: "absolute", bottom: 270, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 10 }}>
+        <div style={{ position: "absolute", bottom: 330, left: SH, right: SH, display: "flex", justifyContent: "center", gap: 10 }}>
           {displayImages.map((_, i) => (
             <div key={i} style={{
               width: i === currentIdx ? 26 : 9, height: 9, borderRadius: 5,
@@ -573,7 +578,7 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string; signoffUrl?:
   const followEnter = spring({ frame: frame - 28, fps, config: { damping: 180 }, durationInFrames: 16 });
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#080810", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 32 }}>
+    <AbsoluteFill style={{ backgroundColor: "#080810", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 32, paddingLeft: SH, paddingRight: SH, paddingTop: SV, paddingBottom: SV }}>
       {/* Sign-off voiceover plays over the outro */}
       {signoffUrl && <Audio src={signoffUrl} volume={1.0} />}
 

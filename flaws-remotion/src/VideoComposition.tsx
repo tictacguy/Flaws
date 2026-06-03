@@ -17,6 +17,10 @@ import { FeatureInfographic } from "./FeatureInfographic";
 const { fontFamily: DISPLAY_FONT } = loadOutfit("normal", { weights: ["700", "800", "900"], subsets: ["latin"] });
 const { fontFamily: BODY_FONT } = loadPoppins("normal", { weights: ["400", "500", "600"], subsets: ["latin"] });
 
+// TikTok safe zone (5% crop each side)
+const SH = 60;  // horizontal
+const SV = 100; // vertical
+
 // ── Caption page builder — splits on sentence boundaries (no leading space = new page) ──────
 type CaptionToken = { text: string; startMs: number; endMs: number; timestampMs: number; confidence: number };
 type SubPage = { startMs: number; endMs: number; tokens: { text: string; fromMs: number; toMs: number }[] };
@@ -111,12 +115,12 @@ const SubtitlePage: React.FC<{ page: SubPage; highlightColor: string; pageStartF
   const fontSize = Math.min(72, Math.max(36, fittedText.fontSize));
 
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 320 }}>
+    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: 380 }}>
       <div style={{
         background: "rgba(0,0,0,0.82)", backdropFilter: "blur(20px)",
         borderRadius: 16, paddingTop: 14, paddingBottom: 14,
         paddingLeft: 28, paddingRight: 28,
-        maxWidth: "88%",
+        maxWidth: `calc(100% - ${SH * 2}px)`,
         transform: makeTransform([
           scaleTransform(interpolate(enter, [0, 1], [0.92, 1])),
           translateY(interpolate(enter, [0, 1], [20, 0])),
@@ -207,6 +211,7 @@ const IntroScene: React.FC<{
     <AbsoluteFill style={{
       background: `linear-gradient(${angle}deg, ${primaryColor} 0%, ${darkSec} 100%)`,
       justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 28,
+      paddingLeft: SH, paddingRight: SH, paddingTop: SV, paddingBottom: SV,
     }}>
       <Particles color={isLight(primaryColor) ? "#000" : "#fff"} />
 
@@ -331,7 +336,7 @@ const MemeTransition: React.FC<{
 
       {/* Media content with explosion scale */}
       <div style={{
-        width: "92%", maxHeight: "82%",
+        width: `calc(100% - ${SH * 2}px)`, maxHeight: `calc(100% - ${SV * 2}px)`,
         transform: `scale(${mediaScale})`,
         display: "flex", justifyContent: "center", alignItems: "center",
       }}>
@@ -455,12 +460,13 @@ const PHMediaScene: React.FC<{
   const displayImages = images.slice(0, 5); // show all 5
   const imgDur = fps * 4; // 4s per image
   const totalDur = displayImages.length * imgDur;
-  const safeFrame = Math.min(frame, totalDur - 1);
-  const currentIdx = Math.floor(safeFrame / imgDur);
-  const imgFrame = safeFrame % imgDur;
-  const fadeIn = Math.min(1, imgFrame / (fps * 0.35));
-  const fadeOut = imgFrame > imgDur - fps * 0.35 ? Math.max(0, 1 - (imgFrame - (imgDur - fps * 0.35)) / (fps * 0.35)) : 1;
-  const imgOpacity = Math.min(fadeIn, fadeOut);
+  // Don't clamp — let last image hold
+  const currentIdx = Math.min(Math.floor(frame / imgDur), displayImages.length - 1);
+  const imgFrame = frame % imgDur;
+  // Cross-dissolve: new image fades IN over the previous (no black gap)
+  const crossfade = Math.min(1, imgFrame / (fps * 0.4)); // 0.4s fade in
+  const prevIdx = Math.max(0, currentIdx - 1);
+  const isFirstFrame = frame < imgDur; // first image, no previous
   const statsEnter = spring({ frame: frame - 5, fps, config: { damping: 140, stiffness: 100 }, durationInFrames: 16 });
 
   const topicIcon = (topic: string) => {
@@ -480,12 +486,6 @@ const PHMediaScene: React.FC<{
   const currentSrc = displayImages[currentIdx] ?? "";
   if (!currentSrc) return null;
 
-  // A 16:9 image at width 1080 has height 607px.
-  // Centered in 1920px frame: top edge at (1920-607)/2 = 656px.
-  // Pills sit just above that: bottom of pills at ~640px from top = top: 640 - pillsHeight.
-  // We use bottom: height-640 = 1280 from bottom → position pills at bottom: 1300 to stay above image.
-  const pillsBottom = 1290;
-
   return (
     <AbsoluteFill style={{ background: "#000", overflow: "hidden" }}>
       {/* Blurred background layer */}
@@ -494,16 +494,23 @@ const PHMediaScene: React.FC<{
       </div>
       <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.48)" }} />
 
-      {/* Image — vertically centered */}
+      {/* Image — vertically centered, cross-dissolve between slides */}
       <AbsoluteFill style={{ justifyContent: "center", alignItems: "center" }}>
-        <div style={{ width: "100%", opacity: imgOpacity }}>
-          <img src={currentSrc} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
+        {/* Previous image — fades out */}
+        {!isFirstFrame && (
+          <div style={{ position: "absolute", width: "100%", opacity: 1 - crossfade }}>
+            <img src={displayImages[prevIdx]} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
+          </div>
+        )}
+        {/* Current image — fades in */}
+        <div style={{ width: "100%", opacity: isFirstFrame ? 1 : crossfade }}>
+          <img src={displayImages[currentIdx]} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
         </div>
       </AbsoluteFill>
 
       {/* Pills — absolute, left side, just above the image top edge */}
       <div style={{
-        position: "absolute", bottom: pillsBottom, left: 32,
+        position: "absolute", bottom: 1360, left: SH,
         display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start",
         transform: `translateY(${interpolate(statsEnter, [0, 1], [20, 0])}px)`,
         opacity: statsEnter,
@@ -547,7 +554,7 @@ const PHMediaScene: React.FC<{
 
       {/* Dot indicators */}
       {displayImages.length > 1 && (
-        <div style={{ position: "absolute", bottom: 270, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 10 }}>
+        <div style={{ position: "absolute", bottom: 330, left: SH, right: SH, display: "flex", justifyContent: "center", gap: 10 }}>
           {displayImages.map((_, i) => (
             <div key={i} style={{
               width: i === currentIdx ? 26 : 9, height: 9, borderRadius: 5,
@@ -571,7 +578,7 @@ const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string; signoffUrl?:
   const followEnter = spring({ frame: frame - 28, fps, config: { damping: 180 }, durationInFrames: 16 });
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#080810", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 32 }}>
+    <AbsoluteFill style={{ backgroundColor: "#080810", justifyContent: "center", alignItems: "center", flexDirection: "column", gap: 32, paddingLeft: SH, paddingRight: SH, paddingTop: SV, paddingBottom: SV }}>
       {/* Sign-off voiceover plays over the outro */}
       {signoffUrl && <Audio src={signoffUrl} volume={1.0} />}
 

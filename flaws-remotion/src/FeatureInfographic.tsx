@@ -830,6 +830,10 @@ export const FeatureInfographic: React.FC<FeatureProps> = (props) => {
       justifyContent: "center",
       alignItems: "center",
       overflow: "hidden",
+      paddingLeft: 60,
+      paddingRight: 60,
+      paddingTop: 100,
+      paddingBottom: 100,
     }}>
       {content}
     </AbsoluteFill>

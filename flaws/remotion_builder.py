@@ -309,17 +309,13 @@ def build_and_render(
     # Mix voiceover WITH existing Remotion audio
     # Re-encode voiceover to 44100Hz to fix drift caused by 24kHz->AAC resampling
     if voiceover_path and os.path.exists(voiceover_path):
-        _outro_dur = sum(s.get("duration_s", 2) for s in _scenes if s.get("type") == "outro")
-        _video_dur = duration_frames / 30.0
-        _max_voice = _video_dur - _outro_dur - 1.5  # 1.5s safety margin so voice always ends before video
-        # Re-encode with accurate trim (stream copy is imprecise on mp3)
+        # Re-encode to 44100Hz for accurate timing (no trim — avoid cutting audio abruptly)
         resampled_voice = voiceover_path.replace(".mp3", "_44k.mp3")
         subprocess.run([
             "ffmpeg", "-i", voiceover_path,
-            "-t", str(_max_voice),
             "-ar", "44100", "-ac", "1",
-            "-c:a", "libmp3lame", "-b:a", "128k",  # CBR for accurate timing
-            "-write_xing", "0",  # disable Xing header (causes VBR seek issues)
+            "-c:a", "libmp3lame", "-b:a", "128k",
+            "-write_xing", "0",
             resampled_voice, "-y"
         ], capture_output=True)
         _active_voice = resampled_voice if os.path.exists(resampled_voice) and os.path.getsize(resampled_voice) > 1000 else voiceover_path
