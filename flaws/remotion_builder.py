@@ -33,11 +33,12 @@ def _serve_dir(directory: str, port: int):
             super().__init__(*args, directory=directory, **kwargs)
         def log_message(self, *a):
             pass
+    class ReusableTCPServer(socketserver.TCPServer):
+        allow_reuse_address = True
     # Try a wider range of ports to avoid conflicts between parallel runs
     for p in range(port, port + 20):
         try:
-            server = socketserver.TCPServer(("", p), Handler)
-            server.allow_reuse_address = True
+            server = ReusableTCPServer(("", p), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             for _ in range(30):
                 try:
@@ -305,6 +306,7 @@ def build_and_render(
                 raise RuntimeError("Render failed: " + result.stderr[-1200:])
             print("   ✅  Rendered with placeholder")
     finally:
+        time.sleep(1.0)  # let Remotion fully release connections before shutting down server
         server.shutdown()
 
     # Mix voiceover WITH existing Remotion audio

@@ -16,9 +16,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Install Playwright Chromium
 RUN python -m playwright install chromium --with-deps
 
-# Node deps for Remotion
-COPY flaws-remotion/package.json flaws-remotion/package-lock.json ./flaws-remotion/
-RUN cd flaws-remotion && npm install --legacy-peer-deps
+# Node deps for Remotion — use package.json only (no lock file) to ensure exact versions
+COPY flaws-remotion/package.json ./flaws-remotion/
+RUN cd flaws-remotion && npm install --legacy-peer-deps --no-package-lock
 
 # Copy source
 COPY . .
