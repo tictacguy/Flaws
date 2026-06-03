@@ -7,7 +7,7 @@ DURATIONS = {
     "intro": 3.0,
     "meme_transition": 2.0,
     "demo": 14.0,       # max, sync will fill based on voiceover
-    "feature": 3.5,
+    "feature": 5.0,
     "demo_2": 14.0,     # max
     "outro": 2.0,
 }
@@ -22,6 +22,8 @@ Rules:
 - Open with: "Hi fellas, today we're reviewing [name]" then immediately a punchy Gen-Z hook
 - Gen-Z language: "lowkey", "no cap", "this slaps", "actually insane", "bro", "W tool"
 - Be specific — no vague marketing speak
+- Write SHORT punchy sentences. Max 12 words per sentence. Use quick pauses naturally.
+- PRICING: if the product has a free tier or pricing info, dedicate one of the feature infographics to pricing/plans. Mention it briefly in the voiceover too.
 - The script is ONE continuous flow of speech. Features are mentioned naturally mid-sentence, NOT listed.
   BAD: "Feature one is X. Feature two is Y."
   GOOD: "...it does X which is lowkey insane, and on top of that Y is just built different..."
@@ -43,17 +45,17 @@ Key features: {features}
 
 Generate scenes in this EXACT order and structure:
 1. "intro" (3s): "Hi fellas, today we're reviewing [name]" + punchy hook — caption = exact voiceover words for this scene only
-2. "demo" (≤14s): site homepage recording — caption = voiceover words spoken WHILE showing the homepage (describe what the product does, NOT the features yet)
-3. "feature" (3.5s): first key feature infographic — caption = brief placeholder about feature 1 (will be refined automatically)
-4. "feature" (3.5s): second key feature infographic — caption = brief placeholder about feature 2 (will be refined automatically)
+2. "demo" (≤14s): slideshow of product screenshots from Product Hunt — caption = voiceover words spoken WHILE showing the screenshots (describe what the product does visually, do NOT say "as you can see" or "on the screen" — the viewer sees product images, not a live site)
+3. "feature" (5s): first key feature infographic — caption = brief placeholder about feature 1 (will be refined automatically). The voiceover CONTINUES during this scene so mention feature 1 naturally in the script flow.
+4. "feature" (5s): second key feature infographic — caption = brief placeholder about feature 2 (will be refined automatically). The voiceover CONTINUES during this scene so mention feature 2 in the script flow.
+5. "feature" (5s): third key feature infographic — caption = brief placeholder about feature 3 (will be refined automatically). The voiceover CONTINUES during this scene so mention feature 3 in the script flow.
 
-{demo2_scene}
 CRITICAL: the voiceover script must follow the scene order. Never mention a feature before its infographic scene appears.
 
 Each scene needs: duration_s (use exact values above), text_overlay (max 4 words uppercase), caption, icon (lucide name or null).
 
 Respond ONLY with JSON:
-{{"script":"full {word_target} word script here","scenes":[{{"id":1,"type":"intro","duration_s":3,"text_overlay":"HI FELLAS","caption":"Hi fellas, today we are reviewing {name}. No cap this one slaps.","icon":null}},{{"id":2,"type":"demo","duration_s":12,"text_overlay":"SEE IT LIVE","caption":"...what the product does, no feature mentions yet...","icon":null}},{{"id":3,"type":"feature","duration_s":3.5,"text_overlay":"FEATURE NAME","caption":"placeholder","icon":"Search"}},{{"id":4,"type":"feature","duration_s":3.5,"text_overlay":"FEATURE 2","caption":"placeholder","icon":"Zap"}},{{"id":5,"type":"demo_2","duration_s":12,"text_overlay":"MORE FEATURES","caption":"...","icon":null}}]}}"""
+{{"script":"full {word_target} word script here","scenes":[{{"id":1,"type":"intro","duration_s":3,"text_overlay":"HI FELLAS","caption":"Hi fellas, today we are reviewing {name}. No cap this one slaps.","icon":null}},{{"id":2,"type":"demo","duration_s":12,"text_overlay":"SEE IT LIVE","caption":"...what the product does, no feature mentions yet...","icon":null}},{{"id":3,"type":"feature","duration_s":5,"text_overlay":"FEATURE NAME","caption":"placeholder","icon":"Search"}},{{"id":4,"type":"feature","duration_s":5,"text_overlay":"FEATURE 2","caption":"placeholder","icon":"Zap"}},{{"id":5,"type":"feature","duration_s":5,"text_overlay":"FEATURE 3","caption":"placeholder","icon":"Target"}}]}}"""
 
 CAPTION_PROMPT = """Split this voiceover script into word-level caption tokens for TikTok subtitles.
 Reading pace: 2.5 words/second. Total duration: {duration_s}s.
@@ -125,7 +127,12 @@ This infographic is about: {feature_description}
 Voiceover script (DO NOT repeat these exact words): {voiceover_script}
 
 Write ONLY the caption text following the template instructions above.
-The caption must describe the feature using DIFFERENT specific details from the voiceover.
+Rules:
+- Be EXPANSIVE and SPECIFIC: include real details about how the feature works, concrete use cases, tangible benefits
+- Use numbers, timeframes, or comparisons where relevant (e.g. "saves 3 hours", "runs in under 2 minutes", "connects to 10k+ databases")
+- DO NOT repeat the exact words from the voiceover — add new information that enriches it
+- Fill ALL available slots in the template (if it asks for 3 steps, write 3 real steps; if it asks for before/after, write both sides fully)
+- Never use filler like "placeholder", "...", or generic phrases like "saves time" without specifics
 Do NOT include any explanation, just the caption text."""
 
 
@@ -237,7 +244,7 @@ def _sanitize_feature_captions(scenes: list, product: dict) -> None:
 
     """
     Calculate available voiceover seconds before the outro.
-    Fixed schema: intro(3) + meme(2) + feature(3.5)*2 + demo(variable) + demo_2?(variable) + outro(2)
+    Fixed schema: intro(3) + meme(2) + feature(3)*2 + demo(variable) + demo_2?(variable) + outro(2)
     Target total video = 32s. Voiceover covers: intro + features + demos (not outro, not meme).
     """
     total_target = 32.0
@@ -252,7 +259,10 @@ def _sanitize_feature_captions(scenes: list, product: dict) -> None:
 
 
 def _voiceover_budget(has_second_page: bool) -> float:
-    """Calculate available voiceover seconds. Total 32s - outro(2s) - meme(2s) = 28s."""
+    """Voiceover covers intro+ph_media+feature*3 (all except meme and outro).
+    Schema: intro(3) + meme(2,silent) + ph_media(voiced) + feature*3(5s,voiced) + outro(2,silent)
+    Budget = 32 - meme(2) - outro(2) = 28s.
+    """
     return round(32.0 - DURATIONS["outro"] - DURATIONS["meme_transition"], 1)
 
 
@@ -268,12 +278,6 @@ def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict
     word_target = f"{max_words - 10}-{max_words}"
     sec_target = f"{voice_budget_s - 3:.0f}-{voice_budget_s:.0f}"
 
-    # Scene 5 varies: demo_2 if second page exists, else third feature infographic
-    if has_second_page:
-        demo2_scene = '5. "demo_2" (<=14s): second site page recording - caption = voiceover words spoken WHILE showing this page'
-    else:
-        demo2_scene = '5. "feature" (3.5s): third key feature infographic - caption = short keyword phrases (max 3-4 words each) about feature 3, separated by periods, using DIFFERENT words from the voiceover (e.g. "Auto-saves. Works offline. Cross-platform. No setup.")'
-
     print("   ✍️  Writing script + scenes (text model)...")
     raw = invoke_text(SCRIPT_PROMPT.format(
         name=product["name"],
@@ -282,12 +286,11 @@ def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict
         features=features,
         word_target=word_target,
         sec_target=sec_target,
-        demo2_scene=demo2_scene,
     ))
     script_data = _parse_json(raw)
 
     # Enforce schema
-    valid_types = {"intro", "demo", "feature", "demo_2"}
+    valid_types = {"intro", "demo", "feature"}
     scenes = [s for s in script_data.get("scenes", []) if s.get("type") in valid_types]
 
     # Hard-cap durations and strip labels from captions
@@ -308,20 +311,19 @@ def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict
                           "caption": f"Hi fellas, today we are reviewing {product['name']}. No cap this one slaps.",
                           "icon": None})
     features_present = [s for s in scenes if s["type"] == "feature"]
-    if len(features_present) < 2:
-        scenes.append({"id": 98, "type": "feature", "duration_s": 3.0, "text_overlay": "KEY FEATURE",
-                       "caption": "Handles it automatically. Saves you time.", "icon": "Zap"})
+    while len(features_present) < 3:
+        scenes.append({"id": 96 + len(features_present), "type": "feature", "duration_s": 5.0,
+                       "text_overlay": "KEY FEATURE", "caption": "Handles it automatically. Saves you time.",
+                       "icon": "Zap"})
+        features_present = [s for s in scenes if s["type"] == "feature"]
     if "demo" not in types_present:
         scenes.insert(1, {"id": 99, "type": "demo", "duration_s": 12.0, "text_overlay": "SEE IT LIVE",
                           "caption": product["tagline"], "icon": None})
-    if has_second_page and "demo_2" not in types_present:
-        scenes.append({"id": 97, "type": "demo_2", "duration_s": 12.0, "text_overlay": "MORE FEATURES",
-                       "caption": "Check out more on their site.", "icon": None})
-    features_count = len([s for s in scenes if s["type"] == "feature"])
-    if not has_second_page and features_count < 3:
-        scenes.append({"id": 96, "type": "feature", "duration_s": 3.5, "text_overlay": "KEY FEATURE",
-                       "caption": "Handles it automatically. Saves you time.", "icon": "Zap"})
-
+    # Cap to max 3 feature scenes
+    feature_scenes = [s for s in scenes if s.get("type") == "feature"]
+    if len(feature_scenes) > 3:
+        keep_ids = {id(s) for s in feature_scenes[:3]}
+        scenes[:] = [s for s in scenes if s.get("type") != "feature" or id(s) in keep_ids]
     script_data["scenes"] = scenes
 
     # Clean script from bullet points/labels

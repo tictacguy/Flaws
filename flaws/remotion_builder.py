@@ -222,8 +222,9 @@ def build_and_render(
 
     # Convert recording to HD mp4
     dest_mp4 = os.path.join(public_dir, "recording.mp4")
-    print("   🔄  Converting recording to HD mp4...")
-    _convert_to_mp4(video_path, dest_mp4)
+    if video_path and os.path.exists(video_path):
+        print("   🔄  Converting recording to HD mp4...")
+        _convert_to_mp4(video_path, dest_mp4)
     # durationInFrames = voiceover duration + outro duration
     # Voiceover ends exactly when outro starts
     _scenes = composition.get("scenes", [])
@@ -310,7 +311,7 @@ def build_and_render(
     if voiceover_path and os.path.exists(voiceover_path):
         _outro_dur = sum(s.get("duration_s", 2) for s in _scenes if s.get("type") == "outro")
         _video_dur = duration_frames / 30.0
-        _max_voice = _video_dur - _outro_dur
+        _max_voice = _video_dur - _outro_dur - 0.5  # 0.5s safety margin so voice always ends before video
         # Re-encode with accurate trim (stream copy is imprecise on mp3)
         resampled_voice = voiceover_path.replace(".mp3", "_44k.mp3")
         subprocess.run([

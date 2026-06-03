@@ -36,6 +36,8 @@ query {
         url
         website
         votesCount
+        reviewsCount
+        commentsCount
         topics { edges { node { name } } }
         thumbnail { url }
         media { url type }

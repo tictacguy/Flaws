@@ -31,22 +31,35 @@ HOOK_BANK_RANKED = [
     # rank 1 — the undisputed #1
     ["This is the #1 tool on Product Hunt today and it is actually insane",
      "Product Hunt #1 today and bro I get why",
-     "The most upvoted tool today slaps no cap"],
+     "The most upvoted tool today slaps no cap",
+     "bro this hit #1 on Product Hunt and I get it completely",
+     "not even joking this is the most upvoted tool today and it goes crazy"],
     # rank 2
     ["This almost beat the #1 spot today and honestly it should have",
-     "Second most voted today but lowkey the most useful"],
+     "Second most voted today but lowkey the most useful",
+     "bro this hit top 2 on Product Hunt and nobody is talking about it",
+     "this nearly took the crown today and honestly it deserved it more"],
     # rank 3
     ["Top 3 on Product Hunt today and nobody is talking about it",
-     "Third place today but this one hits different"],
+     "Third place today but this one hits different",
+     "this landed top 3 today and I actually gasped",
+     "bro top 3 on Product Hunt and somehow still underrated"],
     # rank 4
     ["Top 5 on Product Hunt and this one flew under the radar",
-     "This tool hit top 5 today and I do not understand why nobody talks about it"],
+     "This tool hit top 5 today and I do not understand why nobody talks about it",
+     "top 5 today and this is lowkey the sleeper pick of the week",
+     "this made top 5 today and genuinely I am keeping it"],
     # rank 5
     ["Top 5 today and this one is dangerously underrated",
-     "If you missed this one today you are actually missing out"],
+     "If you missed this one today you are actually missing out",
+     "this cracked top 5 today and I genuinely did not expect to like it this much",
+     "bro top 5 Product Hunt and this thing is built different fr"],
     # rank 6
     ["This did not win today but it is the one I am actually keeping",
-     "Not #1 today but lowkey the most useful thing I tested"],
+     "Not #1 today but lowkey the most useful thing I tested",
+     "did not make top 5 but honestly this is the one I bookmarked",
+     "slept on by the rankings but not by me fr fr",
+     "this is the dark horse of today and I am not letting it go"],
 ]
 HOOK_BANK_GENERIC = [
     "I do not understand why nobody talks about this",
@@ -55,6 +68,15 @@ HOOK_BANK_GENERIC = [
     "Nobody will ever tell you about this tool",
     "This saved me 10 hours a week",
     "Save it before they remove it",
+    "bro I have been waiting for something like this",
+    "this tool is actually unhinged in the best way",
+    "the way this just completely changed my workflow",
+    "I showed this to three people and all three immediately saved it",
+    "this is the tool I wish I had found two years ago",
+    "genuinely cannot believe this is free",
+    "ok but why is nobody talking about this one",
+    "I tested this so you don't have to and lowkey it slaps",
+    "the devs really said let me just make everyone's life easier huh",
 ]
 
 COPY_PROMPT = """Write a TikTok post caption in ENGLISH for a tool review video.
@@ -208,43 +230,95 @@ def _generate_copy(product: dict, hook: str, script: str = "") -> str:
         return f"This tool {product['tagline'].lower()}\n\n#ai #tools #aitools #productivity #{name_slug}"
 
 
-def _do_recordings(real_url: str, out_dir: str, composition: dict,
-                   meme_filename: str | None, gif_url: str | None,
-                   inner_url: str | None = None) -> bool:
+def _download_ph_assets(product: dict, out_dir: str) -> dict:
     """
-    Record homepage + inner page if inner_url is provided.
-    Returns True if a second recording was made, False otherwise.
+    Download PH media assets. All media from PH API are images (video type is also a JPEG thumbnail).
+    Returns dict with images: list of local paths.
     """
-    import subprocess as _sp
-    from playwright_recorder import record_inner
+    import requests as _req
 
-    # Always record homepage
-    video_path = os.path.join(out_dir, "recording.webm")
-    print("   🎬  Recording homepage...")
-    record(real_url, video_path)
+    media = product.get("media") or []
+    os.makedirs(os.path.join(out_dir, "assets"), exist_ok=True)
 
-    if inner_url:
-        print(f"   🔗  Inner page found: {inner_url}")
-        video_path_2 = os.path.join(out_dir, "recording_2.webm")
-        record_inner(inner_url, video_path_2)
+    images = []
+    for i, m in enumerate(media):
+        url = m.get("url", "")
+        # PH API: type="video" is actually a JPEG thumbnail, not a real video
+        # All media are images — download them all
+        try:
+            r = _req.get(url, timeout=10)
+            if r.status_code == 200 and len(r.content) > 5000:
+                ct = r.headers.get("content-type", "")
+                ext = ".jpg" if "jpeg" in ct or url.lower().rstrip("?auto=format").endswith((".jpg", ".jpeg")) else ".png"
+                path = os.path.join(out_dir, "assets", f"ph_img_{i}{ext}")
+                with open(path, "wb") as f:
+                    f.write(r.content)
+                images.append(path)
+        except Exception:
+            continue
 
-        dest_mp4_2 = os.path.join(REMOTION_PUBLIC, "recording_2.mp4")
-        _sp.run(["ffmpeg", "-ss", "5", "-i", video_path_2,
-                 "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
-                 "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                 "-c:a", "aac", dest_mp4_2, "-y"],
-                check=True, capture_output=True)
-        print("   ✅  recording_2.mp4 ready")
+    # Fallback to thumbnail if no images
+    if not images:
+        thumb_url = (product.get("thumbnail") or {}).get("url")
+        if thumb_url:
+            try:
+                r = _req.get(thumb_url, timeout=10)
+                if r.status_code == 200:
+                    path = os.path.join(out_dir, "assets", "ph_thumb.jpg")
+                    with open(path, "wb") as f:
+                        f.write(r.content)
+                    images.append(path)
+            except Exception:
+                pass
 
-        for s in composition["scenes"]:
-            if s.get("type") == "demo_2":
-                s["clip_url"] = "recording_2.mp4"
-        return True
-    else:
-        print("   📄  No inner page — removing demo_2 scene")
-        # Simply remove the demo_2 scene — nothing shown in its place
-        composition["scenes"] = [s for s in composition["scenes"] if s.get("type") != "demo_2"]
-        return False
+    print(f"   🖼️  PH assets: {len(images)} images")
+    return {"images": images, "video": None}
+
+
+def _build_ph_scenes(product: dict, ph_assets: dict, out_dir: str) -> list[dict]:
+    """
+    Build scene dicts from PH assets.
+    Returns list of scenes to replace the recording-based demo scenes.
+    """
+    images = ph_assets["images"]
+    video = ph_assets["video"]
+    scenes = []
+    topics = [t["node"]["name"] for t in (product.get("topics") or {}).get("edges", [])][:4]
+    votes = product.get("votesCount", 0)
+    comments = product.get("commentsCount", 0)
+
+    # Copy assets to remotion public
+    remote_images = []
+    for i, img_path in enumerate(images):
+        ext = os.path.splitext(img_path)[1]
+        fname = f"ph_img_{i}{ext}"
+        shutil.copy2(img_path, os.path.join(REMOTION_PUBLIC, fname))
+        remote_images.append(f"http://localhost:19876/{fname}")
+
+    remote_video = None
+    if video:
+        shutil.copy2(video, os.path.join(REMOTION_PUBLIC, "ph_video.mp4"))
+        remote_video = "http://localhost:19876/ph_video.mp4"
+
+    # Scene 1 (demo slot): video if available, else first 2 images
+    if remote_video:
+        scenes.append({
+            "id": 200, "type": "ph_media",
+            "duration_s": 10.0, "text_overlay": "SEE IT IN ACTION",
+            "caption": "", "icon": None, "meme_path": None, "gif_url": None, "clip_url": None,
+            "media_type": "video", "media_url": remote_video,
+            "images": [], "votes_count": votes, "comments_count": comments, "topics": topics,
+        })
+    elif remote_images:
+        scenes.append({
+            "id": 200, "type": "ph_media",
+            "duration_s": max(9.0, len(remote_images[:5]) * 4.0), "text_overlay": "SEE IT IN ACTION",
+            "caption": "", "icon": None, "meme_path": None, "gif_url": None, "clip_url": None,
+            "media_type": "images", "media_url": None,
+            "images": remote_images[:5], "votes_count": votes, "comments_count": comments, "topics": topics,
+        })
+
+    return scenes
 
 
 def _sync_scenes_to_voice(
@@ -263,7 +337,7 @@ def _sync_scenes_to_voice(
         if s.get("type") in DURATIONS:
             s["duration_s"] = DURATIONS[s["type"]]
 
-    voiced_types = ("intro", "demo", "feature", "demo_2")
+    voiced_types = ("intro", "ph_media", "feature")
     voiced_scenes = [s for s in scenes if s.get("type") in voiced_types]
     if not voiced_scenes or not captions:
         return
@@ -273,19 +347,18 @@ def _sync_scenes_to_voice(
     if total_tokens == 0:
         return
 
-    # Distribute tokens proportionally by caption word count
-    # This maps each scene to a slice of the captions list
-    word_counts = [max(1, len(s.get("caption", "").split())) for s in voiced_scenes]
-    total_words = sum(word_counts)
+    # Distribute tokens proportionally by target duration (more reliable than caption word count)
+    # Use duration_s as weight — scenes that should last longer get more tokens
+    target_durs = [s.get("duration_s", 3.0) for s in voiced_scenes]
+    total_target = sum(target_durs)
 
     token_idx = 0
     for i, scene in enumerate(voiced_scenes):
         is_last = i == len(voiced_scenes) - 1
         if is_last:
-            # Last voiced scene gets all remaining tokens
             scene_tokens = captions[token_idx:]
         else:
-            n_tokens = max(1, round(word_counts[i] / total_words * total_tokens))
+            n_tokens = max(1, round(target_durs[i] / total_target * total_tokens))
             scene_tokens = captions[token_idx: token_idx + n_tokens]
             token_idx += n_tokens
 
@@ -299,16 +372,28 @@ def _sync_scenes_to_voice(
         raw_dur = max(t_end - t_start, 1.0)
 
         # Add a small buffer so the screen doesn't cut away mid-word
-        buffer = 0.4 if scene["type"] in ("demo", "demo_2") else 0.2
+        buffer = 0.5 if scene["type"] == "ph_media" else 0.2
         scene["duration_s"] = round(raw_dur + buffer, 1)
+
+    # Cap feature scenes to max 3 — remove 4th+ features
+    feature_scenes = [s for s in scenes if s.get("type") == "feature"]
+    if len(feature_scenes) > 3:
+        keep = set(id(s) for s in feature_scenes[:3])
+        scenes[:] = [s for s in scenes if s.get("type") != "feature" or id(s) in keep]
 
     # Clamp intro to exactly 3s after sync
     for s in voiced_scenes:
         if s.get("type") == "intro":
             s["duration_s"] = 3.0
+        elif s.get("type") == "feature":
+            s["duration_s"] = min(max(s["duration_s"], 3.5), 5.0)  # 3.5-5s range
 
     # Minimum durations for other scene types
-    min_dur = {"demo": 8.0, "feature": 3.0, "demo_2": 8.0}
+    min_dur = {"ph_media": 6.0, "feature": 3.5}
+    # Hard cap ph_media to avoid it consuming all voiceover budget
+    for s in voiced_scenes:
+        if s.get("type") == "ph_media":
+            s["duration_s"] = min(s["duration_s"], 10.0)
     for s in voiced_scenes:
         t = s.get("type", "")
         if t in min_dur:
@@ -356,15 +441,9 @@ def run():
     print(f"   {len(scraped['headings'])} headings | {len(scraped.get('structure', []))} sections | {len(site_clips)} clips")
 
     # 1.5. Check for inner page early — determines script length
-    from playwright_recorder import find_inner_page as _find_inner
-    _real_url_early = resolve_url(product["website"])
-    _inner_url_early = _find_inner(_real_url_early)
-    has_second_page = _inner_url_early is not None
-    print(f"   🔗  Inner page: {_inner_url_early}" if has_second_page else "   📄  No inner page — generating shorter script")
-
-    # 2. Script + scenes
+    # 2. Script + scenes (always single-page: no second recording)
     print("\n[2/6] 🤖 Generating script + scenes...")
-    composition = generate(product, scraped, has_second_page=has_second_page)
+    composition = generate(product, scraped, has_second_page=False)
     composition["brand"]["primary_color"] = primary
     composition["brand"]["secondary_color"] = secondary
     composition["accent_color"] = primary
@@ -408,6 +487,16 @@ def run():
                 })
             print(f"   ✅  {len(site_clips)} site clip(s) inserted")
 
+    # Download PH assets and build scenes (replaces screen recording)
+    ph_assets = _download_ph_assets(product, out_dir)
+    ph_scenes = _build_ph_scenes(product, ph_assets, out_dir)
+    # Replace demo scene(s) with PH media scenes
+    demo_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "demo"), None)
+    if demo_idx is not None and ph_scenes:
+        composition["scenes"][demo_idx:demo_idx+1] = [s for s in ph_scenes if s["id"] == 200]
+    # Append gallery scene after features
+
+
     # Add outro
     composition["scenes"].append({
         "id": 999, "type": "outro", "duration_s": 2.0,
@@ -433,7 +522,7 @@ def run():
         if voice_captions:
             _sync_scenes_to_voice(composition["scenes"], voice_captions, voice_dur)
         else:
-            non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
+            non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition", "ph_gallery", "demo")]
             non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
             if non_outro_s > 0:
                 scale_s = voice_dur / non_outro_s
@@ -475,10 +564,7 @@ def run():
         if "gif_url" not in scene: scene["gif_url"] = None
         if "clip_url" not in scene: scene["clip_url"] = None
 
-    print(f"\n[5/6] 🎬 Recording...")
-    real_url = resolve_url(product["website"])
-    video_path = os.path.join(out_dir, "recording.webm")
-    _do_recordings(real_url, out_dir, composition, meme_filename, gif_url, inner_url=_inner_url_early)
+    # No recording — using PH assets
     # SFX
     sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
     sfx_result = download_outro_sfx(sfx_path)
@@ -494,7 +580,7 @@ def run():
     if faah_moments:
         print(f"   💥  FAAH moments: {faah_moments}ms")
     final_video = build_and_render(
-        slug, video_path, composition, product, out_dir, assets_dir,
+        slug, None, composition, product, out_dir, assets_dir,
         voiceover_path=voice_result, sfx_url=sfx_url, signoff_url=None,
         faah_moments=faah_moments,
     )
@@ -548,18 +634,20 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
         secondary = "#A855F7"
 
     # 1.5. Check for inner page early — determines script length
-    from playwright_recorder import find_inner_page as _find_inner
-    _real_url_early = resolve_url(product["website"])
-    _inner_url_early = _find_inner(_real_url_early)
-    has_second_page = _inner_url_early is not None
-    print(f"   🔗  Inner page: {_inner_url_early}" if has_second_page else "   📄  No inner page — generating shorter script")
-
-    # 2. Script
-    composition = generate(product, scraped, has_second_page=has_second_page)
+    # 2. Script (always single-page: no second recording)
+    composition = generate(product, scraped, has_second_page=False)
     composition["brand"]["primary_color"] = primary
     composition["brand"]["secondary_color"] = secondary
     composition["accent_color"] = primary
     composition["secondary_color"] = secondary
+    # Download PH assets and build scenes
+    ph_assets = _download_ph_assets(product, out_dir)
+    ph_scenes = _build_ph_scenes(product, ph_assets, out_dir)
+    demo_idx = next((i for i, s in enumerate(composition["scenes"]) if s.get("type") == "demo"), None)
+    if demo_idx is not None and ph_scenes:
+        composition["scenes"][demo_idx:demo_idx+1] = [s for s in ph_scenes if s["id"] == 200]
+
+
     composition["scenes"].append({
         "id": 999, "type": "outro", "duration_s": 2.0,
         "text_overlay": "FOLLOW FOR MORE", "caption": "",
@@ -577,7 +665,7 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
         if voice_captions:
             _sync_scenes_to_voice(composition["scenes"], voice_captions, voice_dur)
         else:
-            non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition")]
+            non_outro = [s for s in composition["scenes"] if s.get("type") not in ("outro", "meme_transition", "ph_gallery", "demo")]
             non_outro_s = sum(s.get("duration_s", 5) for s in non_outro)
             if non_outro_s > 0:
                 for scene in non_outro:
@@ -607,8 +695,8 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
     # 5. Record
     real_url = resolve_url(product["website"])
     print("\n[5/6] 🎬 Recording...")
-    video_path = os.path.join(out_dir, "recording.webm")
-    _do_recordings(real_url, out_dir, composition, meme_filename, gif_url, inner_url=_inner_url_early)
+    # No recording — using PH assets
+    video_path = None
 
     # SFX
     sfx_path = os.path.join(out_dir, "assets", "outro_sfx.mp3")
@@ -622,7 +710,7 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
     assets_dir = os.path.join(out_dir, "assets")
     faah_moments = _find_faah_moments(composition.get("captions", []))
     final_video = build_and_render(
-        slug, video_path, composition, product, out_dir, assets_dir,
+        slug, None, composition, product, out_dir, assets_dir,
         voiceover_path=voice_result, sfx_url=sfx_url, signoff_url=None,
         is_product_of_day=(rank == 1),
         faah_moments=faah_moments,

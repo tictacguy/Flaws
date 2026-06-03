@@ -3,6 +3,10 @@ import { makeTransform, scale as scaleTransform, translateY } from "@remotion/an
 import { loadFont as loadOutfit } from "@remotion/google-fonts/Outfit";
 import { loadFont as loadPoppins } from "@remotion/google-fonts/Poppins";
 import {
+  Brain, Cpu, Database, Layers, Mic, Rocket, Shield,
+  Target, TrendingUp, Users, Zap,
+} from "lucide-react";
+import {
   AbsoluteFill, Audio, CalculateMetadataFunction, Easing,
   OffthreadVideo, Sequence, Series,
   interpolate, spring, useCurrentFrame, useVideoConfig,
@@ -432,6 +436,130 @@ const MediaGallery: React.FC<{
   );
 };
 
+
+
+// ── PH Media Scene — 3 images, pills left bottom-of-blur zone, image centered ────────
+const PHMediaScene: React.FC<{
+  mediaType: string;
+  mediaUrl?: string;
+  images: string[];
+  primaryColor: string;
+  votesCount?: number;
+  commentsCount?: number;
+  topics?: string[];
+}> = ({ images, primaryColor, votesCount, commentsCount, topics }) => {
+  const frame = useCurrentFrame();
+  const { fps, height } = useVideoConfig();
+
+  // Show 3 images
+  const displayImages = images.slice(0, 5); // show all 5
+  const imgDur = fps * 4; // 4s per image
+  const totalDur = displayImages.length * imgDur;
+  const safeFrame = Math.min(frame, totalDur - 1);
+  const currentIdx = Math.floor(safeFrame / imgDur);
+  const imgFrame = safeFrame % imgDur;
+  const fadeIn = Math.min(1, imgFrame / (fps * 0.35));
+  const fadeOut = imgFrame > imgDur - fps * 0.35 ? Math.max(0, 1 - (imgFrame - (imgDur - fps * 0.35)) / (fps * 0.35)) : 1;
+  const imgOpacity = Math.min(fadeIn, fadeOut);
+  const statsEnter = spring({ frame: frame - 5, fps, config: { damping: 140, stiffness: 100 }, durationInFrames: 16 });
+
+  const topicIcon = (topic: string) => {
+    const t = topic.toLowerCase();
+    if (t.includes('ai') || t.includes('machine') || t.includes('intelligence')) return <Brain size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('sales') || t.includes('revenue') || t.includes('fund')) return <TrendingUp size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('team') || t.includes('collab') || t.includes('recruit')) return <Users size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('product') || t.includes('design') || t.includes('ux')) return <Layers size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('marketing') || t.includes('social') || t.includes('content')) return <Rocket size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('data') || t.includes('analytic') || t.includes('report')) return <Database size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('automat') || t.includes('workflow') || t.includes('no-code')) return <Zap size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('security') || t.includes('privacy')) return <Shield size={22} color="white" strokeWidth={1.8} />;
+    if (t.includes('developer') || t.includes('api') || t.includes('code')) return <Cpu size={22} color="white" strokeWidth={1.8} />;
+    return <Target size={22} color="white" strokeWidth={1.8} />;
+  };
+
+  const currentSrc = displayImages[currentIdx] ?? "";
+  if (!currentSrc) return null;
+
+  // A 16:9 image at width 1080 has height 607px.
+  // Centered in 1920px frame: top edge at (1920-607)/2 = 656px.
+  // Pills sit just above that: bottom of pills at ~640px from top = top: 640 - pillsHeight.
+  // We use bottom: height-640 = 1280 from bottom → position pills at bottom: 1300 to stay above image.
+  const pillsBottom = 1290;
+
+  return (
+    <AbsoluteFill style={{ background: "#000", overflow: "hidden" }}>
+      {/* Blurred background layer */}
+      <div style={{ position: "absolute", inset: 0, filter: "blur(40px)", transform: "scale(1.25)" }}>
+        <img src={currentSrc} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      </div>
+      <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.48)" }} />
+
+      {/* Image — vertically centered */}
+      <AbsoluteFill style={{ justifyContent: "center", alignItems: "center" }}>
+        <div style={{ width: "100%", opacity: imgOpacity }}>
+          <img src={currentSrc} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
+        </div>
+      </AbsoluteFill>
+
+      {/* Pills — absolute, left side, just above the image top edge */}
+      <div style={{
+        position: "absolute", bottom: pillsBottom, left: 32,
+        display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start",
+        transform: `translateY(${interpolate(statsEnter, [0, 1], [20, 0])}px)`,
+        opacity: statsEnter,
+      }}>
+        {votesCount ? (
+          <div style={{
+            background: `${primaryColor}f0`, backdropFilter: "blur(20px)",
+            borderRadius: 48, paddingTop: 12, paddingBottom: 12, paddingLeft: 20, paddingRight: 24,
+            display: "flex", alignItems: "center", gap: 10,
+            boxShadow: `0 4px 20px ${primaryColor}99`,
+          }}>
+            <TrendingUp size={26} color="white" strokeWidth={2} />
+            <div style={{ fontFamily: DISPLAY_FONT, fontSize: 34, fontWeight: 900, color: "white", lineHeight: 1 }}>{votesCount.toLocaleString()}</div>
+            <div style={{ fontFamily: BODY_FONT, fontSize: 20, color: "rgba(255,255,255,0.88)" }}>upvotes</div>
+          </div>
+        ) : null}
+        {commentsCount ? (
+          <div style={{
+            background: "rgba(255,255,255,0.18)", backdropFilter: "blur(20px)",
+            borderRadius: 48, paddingTop: 12, paddingBottom: 12, paddingLeft: 20, paddingRight: 24,
+            display: "flex", alignItems: "center", gap: 10,
+            border: "1.5px solid rgba(255,255,255,0.28)",
+          }}>
+            <Users size={26} color="white" strokeWidth={2} />
+            <div style={{ fontFamily: DISPLAY_FONT, fontSize: 34, fontWeight: 900, color: "white", lineHeight: 1 }}>{commentsCount}</div>
+            <div style={{ fontFamily: BODY_FONT, fontSize: 20, color: "rgba(255,255,255,0.8)" }}>comments</div>
+          </div>
+        ) : null}
+        {topics && topics.slice(0, 2).map((t, i) => (
+          <div key={i} style={{
+            background: "rgba(255,255,255,0.14)", backdropFilter: "blur(16px)",
+            borderRadius: 48, paddingTop: 12, paddingBottom: 12, paddingLeft: 18, paddingRight: 22,
+            border: "1.5px solid rgba(255,255,255,0.22)",
+            display: "flex", alignItems: "center", gap: 10,
+          }}>
+            {topicIcon(t)}
+            <div style={{ fontFamily: BODY_FONT, fontSize: 20, color: "rgba(255,255,255,0.9)", fontWeight: 600 }}>{t}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Dot indicators */}
+      {displayImages.length > 1 && (
+        <div style={{ position: "absolute", bottom: 270, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 10 }}>
+          {displayImages.map((_, i) => (
+            <div key={i} style={{
+              width: i === currentIdx ? 26 : 9, height: 9, borderRadius: 5,
+              background: i === currentIdx ? primaryColor : "rgba(255,255,255,0.35)",
+            }} />
+          ))}
+        </div>
+      )}
+    </AbsoluteFill>
+  );
+};
+
 // ── Outro scene — Flaws branding ───────────────────────────────────────────────
 const OutroScene: React.FC<{ primaryColor: string; sfxUrl?: string; signoffUrl?: string }> = ({ primaryColor, sfxUrl, signoffUrl }) => {
   const frame = useCurrentFrame();
@@ -605,6 +733,22 @@ export const VideoComposition: React.FC<VideoProps> = ({
                   primaryColor={primaryColor}
                   secondaryColor={secondaryColor}
                   caption={scene.caption ?? ""}
+                />
+              </Series.Sequence>
+            );
+          }
+
+          if (scene.type === "ph_media") {
+            return (
+              <Series.Sequence key={scene.id} durationInFrames={dur}>
+                <PHMediaScene
+                  mediaType={scene.media_type ?? "images"}
+                  mediaUrl={scene.media_url ?? undefined}
+                  images={scene.images ?? []}
+                  primaryColor={primaryColor}
+                  votesCount={scene.votes_count}
+                  commentsCount={scene.comments_count}
+                  topics={scene.topics ?? []}
                 />
               </Series.Sequence>
             );

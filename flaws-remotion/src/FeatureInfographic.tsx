@@ -214,8 +214,12 @@ const Template2: React.FC<FeatureProps> = ({ textOverlay, caption, primaryColor,
   const sec = secondaryColor === "#FFFFFF" || secondaryColor === "#ffffff" ? primaryColor + "99" : secondaryColor;
   const titleEnter = spring({ frame, fps, config: { damping: 160 }, durationInFrames: 18 });
   const lineH = interpolate(frame, [18, 58], [0, 260], { extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) });
-  const sentences = caption.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 5).slice(0, 3);
-  while (sentences.length < 3) sentences.push("...");
+  // Split by sentence endings OR by comma/period separators, filter out placeholders
+  const rawSteps = caption.split(/(?<=[.!?,])\s+|(?<=\.)/).map(s => s.trim()).filter(s => s.length > 4 && s !== '...' && !/^[.\s]+$/.test(s));
+  // Fallback: split by words if too few steps
+  const sentences = rawSteps.length >= 2 ? rawSteps.slice(0, 3) : caption.split(/[.,]/).map(s => s.trim()).filter(s => s.length > 4).slice(0, 3);
+  // If still fewer than 3, repeat last step
+  while (sentences.length < 3) sentences.push(sentences[sentences.length - 1] ?? textOverlay);
   const IconComp = icon ? ICON_MAP[icon] : null;
 
   return (
