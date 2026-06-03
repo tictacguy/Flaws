@@ -830,12 +830,16 @@ export const FeatureInfographic: React.FC<FeatureProps> = (props) => {
       justifyContent: "center",
       alignItems: "center",
       overflow: "hidden",
-      paddingLeft: 60,
-      paddingRight: 60,
-      paddingTop: 100,
-      paddingBottom: 100,
     }}>
-      {content}
+      {/* Scale down to 90% so all content stays within TikTok safe zone */}
+      <div style={{
+        position: "absolute",
+        inset: 0,
+        transform: "scale(0.90)",
+        transformOrigin: "center center",
+      }}>
+        {content}
+      </div>
     </AbsoluteFill>
   );
 };

@@ -33,21 +33,22 @@ def _serve_dir(directory: str, port: int):
             super().__init__(*args, directory=directory, **kwargs)
         def log_message(self, *a):
             pass
-    for p in [port, port + 1, port + 2]:
+    # Try a wider range of ports to avoid conflicts between parallel runs
+    for p in range(port, port + 20):
         try:
             server = socketserver.TCPServer(("", p), Handler)
+            server.allow_reuse_address = True
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            for _ in range(20):
+            for _ in range(30):
                 try:
                     s = socket.create_connection(("127.0.0.1", p), timeout=0.5)
                     s.close()
-                    break
+                    return server, p
                 except OSError:
                     time.sleep(0.1)
-            return server, p
         except OSError:
             continue
-    raise RuntimeError("No free port found")
+    raise RuntimeError("No free port found in range")
 
 
 def _convert_to_mp4(webm: str, mp4: str, trim_s: float = 0.0):

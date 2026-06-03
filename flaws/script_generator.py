@@ -19,7 +19,7 @@ The script covers: intro hook + demo explanation + 2 features + second demo sect
 It STOPS before the outro (outro has no voiceover).
 
 Rules:
-- Open with: "Hi fellas, today we're reviewing [name]" then immediately a punchy Gen-Z hook
+- Open with: "Hi fellas, today we're reviewing [name]." — this MUST end with a period. Then immediately a punchy Gen-Z hook as a new sentence.
 - Gen-Z language: "lowkey", "no cap", "this slaps", "actually insane", "bro", "W tool"
 - Be specific — no vague marketing speak
 - Write SHORT punchy sentences. Max 12 words per sentence. Use quick pauses naturally.
