@@ -57,20 +57,29 @@ HOOK_BANK_GENERIC = [
     "Save it before they remove it",
 ]
 
-COPY_PROMPT = """You are a TikTok/Reels content strategist. Write a post caption in ENGLISH.
-
-Rules:
-- Max 3 lines of text
-- NO "link in bio", NO "follow me"
-- Use one of these CTAs: "save this", "comment tool", "showing another one tomorrow", "if you work on a pc you need this"
-- Tone: Gen Z, direct, no fluff, English only
-- 5 hashtags: 1-2 broad (#ai #tech #software), 1-2 medium (#aitools #saas #productivity), 1 micro (#{productname})
+COPY_PROMPT = """You are a TikTok/Reels content strategist. Write a viral post caption in ENGLISH for a tool review video.
 
 Product: {name}
 Tagline: {tagline}
-Script hook: {hook}
+Description: {description}
+Key features: {features}
+Voiceover hook: {hook}
+Voiceover script excerpt: {script_excerpt}
 
-Respond with ONLY the caption text + hashtags (no JSON, no explanation)."""
+Rules:
+- 2-3 lines MAX of punchy text (no full sentences, Gen Z style)
+- NO "link in bio", NO "follow me", NO emojis except at the start of lines
+- End with ONE strong CTA from: "save this", "comment 'tool'", "drop a 🔥 if useful"
+- Exactly 5 hashtags on the last line:
+  * 1 broad: #ai OR #tech OR #software
+  * 1 broad: #tools OR #productivity OR #saas
+  * 1 specific to the product category (e.g. #fundraising, #socialmedia, #meetings)
+  * 1 audience-specific (e.g. #founderlife, #remotework, #marketers, #developers)
+  * 1 micro: #{productslug}
+- Tone: Gen Z, direct, like you genuinely discovered something cool
+- The caption must relate specifically to what the product actually does, not generic AI hype
+
+Respond with ONLY the caption text + hashtags. No JSON, no explanation."""
 
 
 def slugify(name: str) -> str:
@@ -164,20 +173,37 @@ def _pick_hook(product_name: str, tagline: str, rank: int = 0) -> str:
     return random.choice(bank)
 
 
-def _generate_copy(product: dict, hook: str) -> str:
+def _generate_copy(product: dict, hook: str, script: str = "") -> str:
+    import re as _re
+    name_slug = _re.sub(r"[^a-z0-9]", "", product["name"].lower())
+    description = (product.get("description") or "")[:200]
+    features_raw = product.get("features") or product.get("tagline", "")
+    script_excerpt = script[:150] if script else hook
     try:
         raw = invoke_text(COPY_PROMPT.format(
             name=product["name"],
             tagline=product["tagline"],
+            description=description,
+            features=features_raw,
             hook=hook,
+            script_excerpt=script_excerpt,
+            productslug=name_slug,
         ))
         if "</reasoning>" in raw:
             raw = raw[raw.index("</reasoning>") + len("</reasoning>"):].strip()
-        return raw.strip()
+        copy = raw.strip()
+        # Ensure at least 5 hashtags
+        hashtags = _re.findall(r"#\w+", copy)
+        if len(hashtags) < 5:
+            missing = 5 - len(hashtags)
+            extra = [f"#aitools", f"#productivity", f"#tech", f"#saas", f"#{name_slug}"]
+            for tag in extra:
+                if tag not in copy and missing > 0:
+                    copy += f" {tag}"
+                    missing -= 1
+        return copy
     except Exception:
-        name_lower = product["name"].lower().replace(" ", "")
-        return f"{hook}\n\nsave this if you work on a pc\n\n#aitools #productivity #{name_lower}"
-
+        return f"{hook}\n\nsave this if you work on a pc\n\n#ai #tools #aitools #productivity #{name_slug}"
 
 
 def _do_recordings(real_url: str, out_dir: str, composition: dict,
@@ -475,7 +501,7 @@ def run():
 
     # Generate hook + copy.md
     hook = _pick_hook(product["name"], product["tagline"])
-    copy_text = _generate_copy(product, hook)
+    copy_text = _generate_copy(product, hook, script=composition.get("script", ""))
 
     with open(os.path.join(out_dir, "script.md"), "w") as f:
         f.write(f"# {product['name']}\n\n**Tagline:** {product['tagline']}\n\n")
@@ -602,7 +628,7 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
 
     # Copy text
     hook = _pick_hook(product["name"], product["tagline"], rank)
-    copy_text = _generate_copy(product, hook)
+    copy_text = _generate_copy(product, hook, script=composition.get("script", ""))
 
     if not keep_files:
         try:

@@ -1,4 +1,3 @@
-import { createTikTokStyleCaptions, TikTokPage } from "@remotion/captions";
 import { fitText } from "@remotion/layout-utils";
 import { makeTransform, scale as scaleTransform, translateY } from "@remotion/animation-utils";
 import { loadFont as loadOutfit } from "@remotion/google-fonts/Outfit";
@@ -13,7 +12,27 @@ import { FeatureInfographic } from "./FeatureInfographic";
 
 const { fontFamily: DISPLAY_FONT } = loadOutfit("normal", { weights: ["700", "800", "900"], subsets: ["latin"] });
 const { fontFamily: BODY_FONT } = loadPoppins("normal", { weights: ["400", "500", "600"], subsets: ["latin"] });
-const COMBINE_MS = 600;
+
+// ── Caption page builder — splits on sentence boundaries (no leading space = new page) ──────
+type CaptionToken = { text: string; startMs: number; endMs: number; timestampMs: number; confidence: number };
+type SubPage = { startMs: number; endMs: number; tokens: { text: string; fromMs: number; toMs: number }[] };
+
+function buildPages(captions: CaptionToken[]): SubPage[] {
+  const pages: SubPage[] = [];
+  let current: SubPage | null = null;
+  for (const cap of captions) {
+    const isNew = !cap.text.startsWith(' ');
+    if (isNew || !current) {
+      if (current) pages.push(current);
+      current = { startMs: cap.startMs, endMs: cap.endMs, tokens: [{ text: cap.text, fromMs: cap.startMs, toMs: cap.endMs }] };
+    } else {
+      current.tokens.push({ text: cap.text, fromMs: cap.startMs, toMs: cap.endMs });
+      current.endMs = cap.endMs;
+    }
+  }
+  if (current) pages.push(current);
+  return pages;
+}
 
 
 export const videoSchema = z.object({
@@ -72,15 +91,13 @@ const Particles: React.FC<{ color: string; count?: number }> = ({ color, count =
   );
 };
 
-// ── Subtitle — pill, never overflows, positioned above TikTok UI ──────────────
-const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string; pageStartFrame: number }> = ({ page, highlightColor, pageStartFrame }) => {
-  const frame = useCurrentFrame(); // relative to Sequence start — used for entrance animation
+// ── Subtitle — pill, positioned above TikTok UI ──────────────────────────────
+const SubtitlePage: React.FC<{ page: SubPage; highlightColor: string; pageStartFrame: number }> = ({ page, highlightColor, pageStartFrame }) => {
+  const frame = useCurrentFrame();
   const { fps, width } = useVideoConfig();
-  // Absolute time in ms — matches token timestamps directly
   const timeInMs = ((frame + pageStartFrame) / fps) * 1000;
-  const pageText = page.text;
+  const pageText = page.tokens.map(t => t.text).join('');
 
-  // Pill entrance spring
   const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 5 });
 
   const fittedText = fitText({
@@ -106,23 +123,22 @@ const SubtitlePage: React.FC<{ page: TikTokPage; highlightColor: string; pageSta
           fontSize, fontFamily: DISPLAY_FONT, fontWeight: 800,
           textTransform: "uppercase", textAlign: "center",
           lineHeight: 1.25, letterSpacing: "-0.01em",
-          wordBreak: "break-word",
+          wordBreak: "break-word", whiteSpace: "pre-wrap",
         }}>
-          {page.tokens.map((t) => {
+          {page.tokens.map((t, ti) => {
             const active = t.fromMs <= timeInMs && t.toMs > timeInMs;
             const wordProgress = active
               ? Math.min(1, (timeInMs - t.fromMs) / Math.max(1, t.toMs - t.fromMs))
               : 0;
-            // Active word: slides in from right + slight scale up
             const slideX = active ? interpolate(wordProgress, [0, 0.3], [6, 0], { extrapolateRight: "clamp" }) : 0;
-            const wordScale = active ? interpolate(wordProgress, [0, 0.25], [0.85, 1.0], { extrapolateRight: "clamp" }) : 1.0;
+            const wordScale = active ? interpolate(wordProgress, [0, 0.25], [0.88, 1.0], { extrapolateRight: "clamp" }) : 1.0;
             return (
-              <span key={t.fromMs} style={{
+              <span key={ti} style={{
                 display: "inline-block",
                 whiteSpace: "pre",
                 color: active ? highlightColor : "white",
                 transform: `translateX(${slideX}px) scale(${wordScale})`,
-                transition: "color 0.06s ease",
+                transition: "color 0.05s ease",
               }}>
                 {t.text}
               </span>
@@ -138,15 +154,15 @@ const SubtitleOverlay: React.FC<{
   captions: VideoProps["captions"]; primaryColor: string; durationInFrames: number;
 }> = ({ captions, primaryColor, durationInFrames }) => {
   const { fps } = useVideoConfig();
-  const { pages } = createTikTokStyleCaptions({ captions, combineTokensWithinMilliseconds: COMBINE_MS });
+  const pages = buildPages(captions);
   return (
     <>
       {pages.map((page, i) => {
         const next = pages[i + 1] ?? null;
         const from = Math.round((page.startMs / 1000) * fps);
-        // End when next page starts, or 400ms after last token ends — never cut mid-word
-        const lastTokenEnd = page.tokens.length > 0 ? page.tokens[page.tokens.length - 1].toMs : page.startMs + COMBINE_MS;
-        const naturalEnd = Math.round((lastTokenEnd / 1000) * fps) + Math.round(0.4 * fps);
+        // End frame: when next page starts, OR 400ms after last token ends
+        const lastEnd = page.tokens[page.tokens.length - 1]?.toMs ?? page.endMs;
+        const naturalEnd = Math.round(((lastEnd + 400) / 1000) * fps);
         const endFrame = next
           ? Math.min(naturalEnd, Math.round((next.startMs / 1000) * fps))
           : Math.min(naturalEnd, durationInFrames);
@@ -196,10 +212,15 @@ const IntroScene: React.FC<{
           transform: makeTransform([scaleTransform(interpolate(badgeEnter, [0, 1], [0.5, 1]))]),
           opacity: badgeEnter,
           width: 320,
+          background: "rgba(0,0,0,0.55)",
+          backdropFilter: "blur(16px)",
+          borderRadius: 20,
+          padding: "12px 20px",
+          boxShadow: "0 4px 24px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.08)",
         }}>
           <img
             src="http://localhost:19876/product_of_the_day.svg"
-            style={{ width: "100%", height: "auto", objectFit: "contain" }}
+            style={{ width: "100%", height: "auto", objectFit: "contain", display: "block", filter: "brightness(0) invert(1)" }}
           />
         </div>
       )}

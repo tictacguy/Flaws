@@ -100,6 +100,19 @@ def _eta_bar(step_idx: int) -> str:
     return f"[{bar}] {pct}%  ⏱ ~{eta} rimasti"
 
 
+
+# ── /runjob — trigger daily video batch manually ─────────────────────────────
+async def cmd_runjob(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not _is_allowed(update):
+        await update.message.reply_text("⛔ Not authorized.")
+        return
+    await update.message.reply_text(
+        "▶️ *Job manuale avviato*\nGenero i top 6 di ieri...",
+        parse_mode="Markdown",
+    )
+    await job_daily_videos(ctx)
+
+
 # ── /start ────────────────────────────────────────────────────────────────────
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     chat = update.effective_chat
@@ -107,8 +120,9 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"👋 *ToolsWhisper Bot*\n\n"
         f"Chat ID: `{chat.id}`\n\n"
         "• /top — top 20 Product Hunt di ieri\n"
+        "• /runjob — genera i 6 video manualmente\n"
         "• Clicca un prodotto per generare il video TikTok\n\n"
-        "_Ogni giorno alle 08:30 UTC genero automaticamente i top 6 del giorno prima._",
+        "_Ogni giorno alle 08:30 (ora italiana) genero automaticamente i top 6 del giorno prima._",
         parse_mode="Markdown",
     )
 
@@ -469,6 +483,7 @@ def main():
 
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("top", cmd_top))
+    app.add_handler(CommandHandler("runjob", cmd_runjob))
     app.add_handler(CallbackQueryHandler(callback_video, pattern=r"^video:\d+$"))
     app.add_handler(CallbackQueryHandler(callback_delete, pattern=r"^delete:.+$"))
 

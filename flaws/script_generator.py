@@ -26,7 +26,13 @@ Rules:
   BAD: "Feature one is X. Feature two is Y."
   GOOD: "...it does X which is lowkey insane, and on top of that Y is just built different..."
 - Mention 2 concrete features with real benefits woven into the narrative, never enumerated
-- PRICING: if free/open source mention it in ONE short sentence. If paid, skip the price — just say something like "it has paid plans". Never dwell on pricing.
+- NUMBERS: NEVER write any digits in the script. Always spell out or replace:
+  - Percentages → "almost all", "most", "a huge chunk"
+  - Ranges like 20-40 → "dozens of", "loads of"
+  - Large numbers → "thousands", "millions", "loads of"
+  - Small numbers → "a few", "several", "tons of"
+  - If a number is truly necessary, write it in full words ("five", "ten")
+- PRICING: if free/open source mention it in ONE short sentence. If paid, just say "it has paid plans". Never dwell on pricing.
 - NO sign-off, NO closing line, NO CTA
 - Flowing conversational prose ONLY — absolutely no lists, no labels, no dashes, no numbering
 
@@ -180,40 +186,25 @@ def refine_feature_captions(scenes: list, product: dict, script: str, primary_co
 
 
 
-SANITIZE_PROMPT = """Review these infographic captions and fix any placeholder text.
+SANITIZE_PROMPT = """Review these infographic scenes and fix any placeholder or generic text.
 
-Replace any generic labels like "Feature 1", "Feature 2", "Feature Name", "KEY FEATURE", 
-"FEATURE NAME", "placeholder", "...", or similar non-specific text with real descriptive content.
+For each scene:
+- "text_overlay": max 4 words UPPERCASE, must be a SPECIFIC feature name (NOT "Feature 1", "Feature 2", "KEY FEATURE", "FEATURE NAME" etc.)
+- "caption": must contain specific product details (NOT generic filler like "placeholder", "...", "Handles it automatically")
 
 Product: {product_name} — {tagline}
 
-Captions to review (JSON list of objects with id and caption):
+Scenes to review (JSON):
 {captions_json}
 
-Return ONLY a JSON array with the same objects, caption field corrected where needed.
-Do not change captions that are already specific and meaningful."""
+Return ONLY a JSON array with the same structure. For each scene provide corrected text_overlay and caption.
+Do not leave any generic placeholders."""
 
 
 def _sanitize_feature_captions(scenes: list, product: dict) -> None:
-    """LLM pass to replace any placeholder/generic text in feature captions."""
+    """LLM pass to replace any placeholder/generic text in feature captions and overlays."""
     feature_scenes = [(i, s) for i, s in enumerate(scenes) if s.get("type") == "feature"]
     if not feature_scenes:
-        return
-
-    BAD_PATTERNS = [
-        r'\bfeature\s*[123456]\b',
-        r'\bkey feature\b',
-        r'\bfeature name\b',
-        r'^placeholder',
-        r'^\.\.\.$',
-        r'\bhandles it automatically\b',
-    ]
-    needs_check = any(
-        any(re.search(p, s.get("caption", ""), re.IGNORECASE) for p in BAD_PATTERNS)
-        or any(re.search(p, s.get("text_overlay", ""), re.IGNORECASE) for p in BAD_PATTERNS)
-        for _, s in feature_scenes
-    )
-    if not needs_check:
         return
 
     import json as _json
@@ -230,12 +221,16 @@ def _sanitize_feature_captions(scenes: list, product: dict) -> None:
         raw = re.sub(r"```(?:json)?\s*", "", raw).strip().rstrip("`")
         s, e = raw.find("["), raw.rfind("]") + 1
         fixed = _json.loads(raw[s:e])
+        changed = 0
         for item in fixed:
             idx = item["id"]
-            scenes[idx]["caption"] = item.get("caption", scenes[idx]["caption"])
+            if item.get("caption"):
+                scenes[idx]["caption"] = item["caption"]
             if item.get("text_overlay"):
                 scenes[idx]["text_overlay"] = item["text_overlay"]
-        print("   ✅  Feature captions sanitized")
+            changed += 1
+        if changed:
+            print(f"   ✅  Feature captions/overlays sanitized ({changed} scenes)")
     except Exception as ex:
         print(f"   ⚠️  Caption sanitize failed: {ex}")
 
@@ -338,6 +333,22 @@ def generate(product: dict, scraped: dict, has_second_page: bool = True) -> dict
     script = re.sub(r"[0-9]+[Kk]\+?", "loads of", script)
     script = re.sub(r"[0-9]+[Mm]\+?", "millions", script)
     script = re.sub(r"\b(20[0-9]{2})\b", "recent years", script)
+    # Replace any remaining digit sequences with words
+    def _num_to_word(m):
+        n = int(m.group())
+        if n == 0: return "zero"
+        if n == 1: return "one"
+        if n == 2: return "two"
+        if n <= 5: return "a few"
+        if n <= 10: return "several"
+        if n <= 20: return "a handful of"
+        if n <= 50: return "dozens of"
+        if n <= 100: return "loads of"
+        if n <= 1000: return "hundreds of"
+        return "thousands of"
+    script = re.sub(r"\b\d+\b", _num_to_word, script)
+    # Clean up ranges like "a few-dozens of" that might result
+    script = re.sub(r"(a few|several|dozens of|loads of)[\s\-]+(a few|several|dozens of|loads of)", r"loads of", script)
     script_data["script"] = script
 
     # Voiceover duration = total non-outro, non-meme scenes

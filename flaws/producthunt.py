@@ -45,15 +45,11 @@ query {
 }
 """
 
-SKIP_DOMAINS = ("github.com", "gitlab.com", "bitbucket.org", "npmjs.com", "pypi.org")
+SKIP_DOMAINS = (
+    "github.com", "gitlab.com", "bitbucket.org", "npmjs.com", "pypi.org",
+    "sourceforge.net", "codeberg.org", "sr.ht",
+)
 
-# Topics that indicate AI/SaaS/productivity tools we want
-ALLOW_TOPICS = {
-    "artificial intelligence", "machine learning", "productivity", "developer tools",
-    "saas", "no-code", "automation", "marketing", "design tools", "analytics",
-    "writing", "sales", "customer support", "email", "api", "data",
-    "finance", "recruiting", "project management", "education",
-}
 # Topics/keywords we want to skip
 SKIP_TOPICS = {"gaming", "nft", "crypto", "blockchain", "web3", "defi", "metaverse"}
 SKIP_KEYWORDS = ("game", "nft", "crypto", "blockchain", "web3", "defi", "metaverse", "casino")
@@ -69,9 +65,16 @@ def _fetch_posts(after: str, before: str) -> list[dict]:
     return [e["node"] for e in resp.json()["data"]["posts"]["edges"]]
 
 
+# If website is empty/None, check the PH url too
 def _is_valid_product(node: dict) -> bool:
     website = node.get("website", "") or ""
-    if any(d in website for d in SKIP_DOMAINS):
+    ph_url = node.get("url", "") or ""
+    # Skip if website OR PH url points to a code repo
+    for check_url in (website, ph_url):
+        if any(d in check_url for d in SKIP_DOMAINS):
+            return False
+    # Skip if the product has no real website (only a repo or nothing)
+    if not website or website.strip() == "":
         return False
     name_tag = (node.get("name", "") + " " + node.get("tagline", "")).lower()
     if any(kw in name_tag for kw in SKIP_KEYWORDS):
