@@ -311,7 +311,7 @@ def build_and_render(
     if voiceover_path and os.path.exists(voiceover_path):
         _outro_dur = sum(s.get("duration_s", 2) for s in _scenes if s.get("type") == "outro")
         _video_dur = duration_frames / 30.0
-        _max_voice = _video_dur - _outro_dur - 0.5  # 0.5s safety margin so voice always ends before video
+        _max_voice = _video_dur - _outro_dur - 1.5  # 1.5s safety margin so voice always ends before video
         # Re-encode with accurate trim (stream copy is imprecise on mp3)
         resampled_voice = voiceover_path.replace(".mp3", "_44k.mp3")
         subprocess.run([

@@ -455,12 +455,13 @@ const PHMediaScene: React.FC<{
   const displayImages = images.slice(0, 5); // show all 5
   const imgDur = fps * 4; // 4s per image
   const totalDur = displayImages.length * imgDur;
-  const safeFrame = Math.min(frame, totalDur - 1);
-  const currentIdx = Math.floor(safeFrame / imgDur);
-  const imgFrame = safeFrame % imgDur;
-  const fadeIn = Math.min(1, imgFrame / (fps * 0.35));
-  const fadeOut = imgFrame > imgDur - fps * 0.35 ? Math.max(0, 1 - (imgFrame - (imgDur - fps * 0.35)) / (fps * 0.35)) : 1;
-  const imgOpacity = Math.min(fadeIn, fadeOut);
+  // Don't clamp — let last image hold
+  const currentIdx = Math.min(Math.floor(frame / imgDur), displayImages.length - 1);
+  const imgFrame = frame % imgDur;
+  // Cross-dissolve: new image fades IN over the previous (no black gap)
+  const crossfade = Math.min(1, imgFrame / (fps * 0.4)); // 0.4s fade in
+  const prevIdx = Math.max(0, currentIdx - 1);
+  const isFirstFrame = frame < imgDur; // first image, no previous
   const statsEnter = spring({ frame: frame - 5, fps, config: { damping: 140, stiffness: 100 }, durationInFrames: 16 });
 
   const topicIcon = (topic: string) => {
@@ -480,12 +481,6 @@ const PHMediaScene: React.FC<{
   const currentSrc = displayImages[currentIdx] ?? "";
   if (!currentSrc) return null;
 
-  // A 16:9 image at width 1080 has height 607px.
-  // Centered in 1920px frame: top edge at (1920-607)/2 = 656px.
-  // Pills sit just above that: bottom of pills at ~640px from top = top: 640 - pillsHeight.
-  // We use bottom: height-640 = 1280 from bottom → position pills at bottom: 1300 to stay above image.
-  const pillsBottom = 1290;
-
   return (
     <AbsoluteFill style={{ background: "#000", overflow: "hidden" }}>
       {/* Blurred background layer */}
@@ -494,16 +489,23 @@ const PHMediaScene: React.FC<{
       </div>
       <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.48)" }} />
 
-      {/* Image — vertically centered */}
+      {/* Image — vertically centered, cross-dissolve between slides */}
       <AbsoluteFill style={{ justifyContent: "center", alignItems: "center" }}>
-        <div style={{ width: "100%", opacity: imgOpacity }}>
-          <img src={currentSrc} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
+        {/* Previous image — fades out */}
+        {!isFirstFrame && (
+          <div style={{ position: "absolute", width: "100%", opacity: 1 - crossfade }}>
+            <img src={displayImages[prevIdx]} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
+          </div>
+        )}
+        {/* Current image — fades in */}
+        <div style={{ width: "100%", opacity: isFirstFrame ? 1 : crossfade }}>
+          <img src={displayImages[currentIdx]} style={{ width: "100%", height: "auto", objectFit: "contain", display: "block" }} />
         </div>
       </AbsoluteFill>
 
       {/* Pills — absolute, left side, just above the image top edge */}
       <div style={{
-        position: "absolute", bottom: pillsBottom, left: 32,
+        position: "absolute", bottom: 1290, left: 32,
         display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start",
         transform: `translateY(${interpolate(statsEnter, [0, 1], [20, 0])}px)`,
         opacity: statsEnter,
