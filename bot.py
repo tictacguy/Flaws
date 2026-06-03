@@ -23,6 +23,15 @@ import threading
 _job_stop_event = threading.Event()
 _job_running = False
 from datetime import datetime, time as dt_time, timezone
+try:
+    from zoneinfo import ZoneInfo
+    ROME_TZ = ZoneInfo("Europe/Rome")
+except ImportError:
+    try:
+        import pytz
+        ROME_TZ = pytz.timezone("Europe/Rome")
+    except ImportError:
+        ROME_TZ = timezone.utc  # fallback
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "flaws"))
 
