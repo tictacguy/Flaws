@@ -17,6 +17,11 @@ import shutil
 import time
 import random
 import glob
+import threading
+
+# ── Global stop flag for the daily job ──────────────────────────────────
+_job_stop_event = threading.Event()
+_job_running = False
 from datetime import datetime, time as dt_time, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "flaws"))
@@ -112,6 +117,22 @@ def _eta_bar(step_idx: int) -> str:
 
 
 
+# ── /stop — stop the running daily job ─────────────────────────────────
+async def cmd_stop(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not _is_allowed(update):
+        await update.message.reply_text("⛔ Not authorized.")
+        return
+    global _job_running
+    if not _job_running:
+        await update.message.reply_text("ℹ️ Nessun job in esecuzione.")
+        return
+    _job_stop_event.set()
+    await update.message.reply_text(
+        "⏹ *Stop richiesto.*\nIl job si fermerà dopo il video corrente.",
+        parse_mode="Markdown",
+    )
+
+
 # ── /runjob — trigger daily video batch manually ─────────────────────────────
 async def cmd_runjob(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not _is_allowed(update):
@@ -132,6 +153,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"Chat ID: `{chat.id}`\n\n"
         "• /top — top 20 Product Hunt di ieri\n"
         "• /runjob — genera i 6 video manualmente\n"
+        "• /stop — stoppa il job in corso\n"
         "• Clicca un prodotto per generare il video TikTok\n\n"
         "_Ogni giorno alle 08:30 (ora italiana) genero automaticamente i top 6 del giorno prima._",
         parse_mode="Markdown",
@@ -364,8 +386,15 @@ async def job_cleanup(ctx: ContextTypes.DEFAULT_TYPE):
         await ctx.bot.send_message(GROUP_CHAT_ID, status, parse_mode="Markdown")
 
 
-# ── Scheduled job: 08:30 UTC — daily video batch ─────────────────────────────
+# ── Scheduled job: 08:30 ora italiana — daily video batch ─────────────────────────────
 async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
+    global _job_running
+    if _job_running:
+        if GROUP_CHAT_ID:
+            await ctx.bot.send_message(GROUP_CHAT_ID, "⚠️ Job già in esecuzione, skip.", parse_mode="Markdown")
+        return
+    _job_running = True
+    _job_stop_event.clear()
     log.info("📅 Daily video job started")
     if not GROUP_CHAT_ID:
         log.warning("GROUP_CHAT_ID not set — cannot send scheduled videos")
@@ -400,6 +429,11 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
     success, failed = 0, 0
 
     for rank, product in enumerate(products, 1):
+        # Check stop flag between videos
+        if _job_stop_event.is_set():
+            await ctx.bot.send_message(GROUP_CHAT_ID, "⏹ *Job interrotto da /stop.*", parse_mode="Markdown")
+            break
+
         posting_time = POSTING_SCHEDULE.get(rank, "—")
         log.info(f"Generating #{rank}: {product['name']}")
 
@@ -471,6 +505,8 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
 
     # Final summary
     summary_emoji = "✅" if failed == 0 else ("⚠️" if success > 0 else "❌")
+    _job_running = False
+    _job_stop_event.clear()
     await ctx.bot.send_message(
         GROUP_CHAT_ID,
         f"{summary_emoji} *Daily job completato*\n\n"
@@ -495,6 +531,7 @@ def main():
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("top", cmd_top))
     app.add_handler(CommandHandler("runjob", cmd_runjob))
+    app.add_handler(CommandHandler("stop", cmd_stop))
     app.add_handler(CallbackQueryHandler(callback_video, pattern=r"^video:\d+$"))
     app.add_handler(CallbackQueryHandler(callback_delete, pattern=r"^delete:.+$"))
 

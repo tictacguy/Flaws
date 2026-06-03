@@ -57,29 +57,32 @@ HOOK_BANK_GENERIC = [
     "Save it before they remove it",
 ]
 
-COPY_PROMPT = """You are a TikTok/Reels content strategist. Write a viral post caption in ENGLISH for a tool review video.
+COPY_PROMPT = """Write a TikTok post caption in ENGLISH for a tool review video.
 
 Product: {name}
 Tagline: {tagline}
 Description: {description}
 Key features: {features}
-Voiceover hook: {hook}
 Voiceover script excerpt: {script_excerpt}
 
 Rules:
-- 2-3 lines MAX of punchy text (no full sentences, Gen Z style)
-- NO "link in bio", NO "follow me", NO emojis except at the start of lines
-- End with ONE strong CTA from: "save this", "comment 'tool'", "drop a 🔥 if useful"
-- Exactly 5 hashtags on the last line:
+- ONE single sentence that explains what the product does and why it's useful. Direct, no hype, no fluff.
+- NO emojis
+- NO CTAs (no "save this", no "follow", no "comment", no "check it out")
+- NO exclamation marks
+- Then exactly 5 hashtags on the next line:
   * 1 broad: #ai OR #tech OR #software
   * 1 broad: #tools OR #productivity OR #saas
   * 1 specific to the product category (e.g. #fundraising, #socialmedia, #meetings)
   * 1 audience-specific (e.g. #founderlife, #remotework, #marketers, #developers)
   * 1 micro: #{productslug}
-- Tone: Gen Z, direct, like you genuinely discovered something cool
-- The caption must relate specifically to what the product actually does, not generic AI hype
+- The sentence must describe specifically what the product does, not generic praise
 
-Respond with ONLY the caption text + hashtags. No JSON, no explanation."""
+Example output format:
+This tool automatically finds relevant investors and books pitch meetings using AI.
+#ai #tools #fundraising #founderlife #fundraisly
+
+Respond with ONLY the caption sentence + hashtags line. No explanation."""
 
 
 def slugify(name: str) -> str:
@@ -178,32 +181,31 @@ def _generate_copy(product: dict, hook: str, script: str = "") -> str:
     name_slug = _re.sub(r"[^a-z0-9]", "", product["name"].lower())
     description = (product.get("description") or "")[:200]
     features_raw = product.get("features") or product.get("tagline", "")
-    script_excerpt = script[:150] if script else hook
+    script_excerpt = script[:150] if script else ""
     try:
         raw = invoke_text(COPY_PROMPT.format(
             name=product["name"],
             tagline=product["tagline"],
             description=description,
             features=features_raw,
-            hook=hook,
             script_excerpt=script_excerpt,
             productslug=name_slug,
         ))
         if "</reasoning>" in raw:
             raw = raw[raw.index("</reasoning>") + len("</reasoning>"):].strip()
         copy = raw.strip()
+        # Strip any emojis that slipped through
+        copy = _re.sub(r'[^\x00-\x7F#\w\s.,!?\'"-]', '', copy).strip()
         # Ensure at least 5 hashtags
         hashtags = _re.findall(r"#\w+", copy)
         if len(hashtags) < 5:
-            missing = 5 - len(hashtags)
-            extra = [f"#aitools", f"#productivity", f"#tech", f"#saas", f"#{name_slug}"]
+            extra = ["#aitools", "#productivity", "#tech", "#saas", f"#{name_slug}"]
             for tag in extra:
-                if tag not in copy and missing > 0:
+                if tag not in copy and len(_re.findall(r"#\w+", copy)) < 5:
                     copy += f" {tag}"
-                    missing -= 1
         return copy
     except Exception:
-        return f"{hook}\n\nsave this if you work on a pc\n\n#ai #tools #aitools #productivity #{name_slug}"
+        return f"This tool {product['tagline'].lower()}\n\n#ai #tools #aitools #productivity #{name_slug}"
 
 
 def _do_recordings(real_url: str, out_dir: str, composition: dict,
