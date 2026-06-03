@@ -227,7 +227,7 @@ def _do_recordings(real_url: str, out_dir: str, composition: dict,
         record_inner(inner_url, video_path_2)
 
         dest_mp4_2 = os.path.join(REMOTION_PUBLIC, "recording_2.mp4")
-        _sp.run(["ffmpeg", "-ss", "7", "-i", video_path_2,
+        _sp.run(["ffmpeg", "-ss", "5", "-i", video_path_2,
                  "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
                  "-c:v", "libx264", "-preset", "fast", "-crf", "18",
                  "-c:a", "aac", dest_mp4_2, "-y"],
@@ -306,7 +306,7 @@ def _sync_scenes_to_voice(
             s["duration_s"] = 3.0
 
     # Minimum durations for other scene types
-    min_dur = {"demo": 6.0, "feature": 3.0, "demo_2": 6.0}
+    min_dur = {"demo": 8.0, "feature": 3.0, "demo_2": 8.0}
     for s in voiced_scenes:
         t = s.get("type", "")
         if t in min_dur:

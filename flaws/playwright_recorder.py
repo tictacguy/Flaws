@@ -232,10 +232,13 @@ async def _record(url: str, output_path: str, start_y: int = 0) -> str:
         await asyncio.sleep(2.0)
 
         # Human-like scroll
-        if max_scroll > 200:
+        if max_scroll > 50:
             await _scroll_human(page, max_scroll, start_y=current_y)
+        else:
+            # Page too short to scroll — just hold for content duration
+            await asyncio.sleep(4.0)
 
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(2.0)  # hold at end
         await ctx.close()
         await browser.close()
 

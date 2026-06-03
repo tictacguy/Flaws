@@ -234,7 +234,11 @@ def build_and_render(
     # durationInFrames: voiced scenes + outro (meme transition is bonus, not counted)
     _voiced_s = sum(s.get("duration_s", 5) for s in _scenes if s.get("type") not in ("cta", "outro", "meme_transition"))
     # Total video = sum of all scenes
-    duration_frames = int(sum(s.get("duration_s", 2) for s in _scenes) * 30)
+    scene_frames = int(sum(s.get("duration_s", 2) for s in _scenes) * 30)
+    # Ensure durationInFrames covers all caption timestamps + 1s buffer
+    # so subtitle Sequences never fall outside the video
+    caps_end_frames = int((_caps[-1].get("endMs", 0) / 1000 + 1.0) * 30) if _caps else 0
+    duration_frames = max(scene_frames, caps_end_frames)
 
     # Copy product assets to public
     if os.path.isdir(assets_dir):
@@ -302,36 +306,45 @@ def build_and_render(
         server.shutdown()
 
     # Mix voiceover WITH existing Remotion audio
-    # Trim voiceover to video duration - outro to avoid overrun
+    # Re-encode voiceover to 44100Hz to fix drift caused by 24kHz->AAC resampling
     if voiceover_path and os.path.exists(voiceover_path):
         _outro_dur = sum(s.get("duration_s", 2) for s in _scenes if s.get("type") == "outro")
         _video_dur = duration_frames / 30.0
         _max_voice = _video_dur - _outro_dur
-        trimmed_voice = voiceover_path.replace(".mp3", "_trimmed.mp3")
-        subprocess.run(["ffmpeg", "-i", voiceover_path, "-t", str(_max_voice),
-                        "-c", "copy", trimmed_voice, "-y"], capture_output=True)
-        _active_voice = trimmed_voice if os.path.exists(trimmed_voice) and os.path.getsize(trimmed_voice) > 1000 else voiceover_path
+        # Re-encode with accurate trim (stream copy is imprecise on mp3)
+        resampled_voice = voiceover_path.replace(".mp3", "_44k.mp3")
+        subprocess.run([
+            "ffmpeg", "-i", voiceover_path,
+            "-t", str(_max_voice),
+            "-ar", "44100", "-ac", "1",
+            "-c:a", "libmp3lame", "-b:a", "128k",  # CBR for accurate timing
+            "-write_xing", "0",  # disable Xing header (causes VBR seek issues)
+            resampled_voice, "-y"
+        ], capture_output=True)
+        _active_voice = resampled_voice if os.path.exists(resampled_voice) and os.path.getsize(resampled_voice) > 1000 else voiceover_path
         mixed_mp4 = out_mp4.replace(".mp4", "_voiced.mp4")
         result = subprocess.run([
             "ffmpeg", "-i", out_mp4, "-i", _active_voice,
-            "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:weights=1 1[aout]",
+            "-filter_complex",
+            "[0:a]aresample=44100[a0];[1:a]aresample=44100[a1];[a0][a1]amix=inputs=2:duration=first:weights=1 1[aout]",
             "-map", "0:v:0", "-map", "[aout]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-c:v", "copy", "-c:a", "aac", "-ar", "44100", "-b:a", "192k",
+            "-avoid_negative_ts", "make_zero",
             mixed_mp4, "-y",
         ], capture_output=True, text=True)
         if result.returncode == 0:
             os.replace(mixed_mp4, out_mp4)
-            print("   🎙️  Voiceover mixed into video")
+            print("   🎧  Voiceover mixed into video (44100Hz)")
         else:
             result2 = subprocess.run([
                 "ffmpeg", "-i", out_mp4, "-i", _active_voice,
-                "-filter_complex", "[1:a]apad[a]",
+                "-filter_complex", "[1:a]aresample=44100,apad[a]",
                 "-map", "0:v:0", "-map", "[a]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-c:v", "copy", "-c:a", "aac", "-ar", "44100", "-b:a", "192k",
                 "-shortest", mixed_mp4, "-y",
             ], capture_output=True, text=True)
             if result2.returncode == 0:
                 os.replace(mixed_mp4, out_mp4)
-                print("   🎙️  Voiceover mixed (fallback)")
+                print("   🎧  Voiceover mixed (fallback)")
 
     return out_mp4

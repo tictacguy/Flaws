@@ -353,7 +353,7 @@ const MemeTransition: React.FC<{
 const DemoScene: React.FC<{ src: string }> = ({ src }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 10 });
+  const enter = spring({ frame, fps, config: { damping: 200 }, durationInFrames: 3 });
   return (
     <AbsoluteFill style={{
       transform: makeTransform([scaleTransform(interpolate(enter, [0, 1], [1.04, 1]))]),
