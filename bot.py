@@ -437,6 +437,11 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
         parse_mode="Markdown",
     )
 
+    # Pre-assign unique colors so no two products share the same gradient
+    from pipeline import _assign_batch_colors
+    batch_colors = _assign_batch_colors(products)
+    log.info(f"Batch colors: {batch_colors}")
+
     success, failed = 0, 0
 
     for rank, product in enumerate(products, 1):
@@ -461,6 +466,7 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
                 _run_scheduled_pipeline,
                 product,
                 rank,
+                batch_colors[rank - 1] if rank <= len(batch_colors) else None,
             )
 
             # Build caption with posting schedule hint
@@ -529,10 +535,10 @@ async def job_daily_videos(ctx: ContextTypes.DEFAULT_TYPE):
     )
 
 
-def _run_scheduled_pipeline(product: dict, rank: int) -> tuple[str, str]:
+def _run_scheduled_pipeline(product: dict, rank: int, force_color: str | None = None) -> tuple[str, str]:
     """Synchronous pipeline runner for scheduled job. Returns (video_path, copy_text)."""
     from pipeline import run_for_product
-    return run_for_product(product, rank=rank, keep_files=True)
+    return run_for_product(product, rank=rank, keep_files=True, force_color=force_color)
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────

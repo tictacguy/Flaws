@@ -107,6 +107,54 @@ This tool automatically finds relevant investors and books pitch meetings using 
 Respond with ONLY the caption sentence + hashtags line. No explanation."""
 
 
+# Vibrant palette for fallback/B&W logo products — 12 distinct colors
+_VIBRANT_PALETTE = [
+    "#6366F1", "#EC4899", "#F59E0B", "#10B981", "#3B82F6", "#EF4444",
+    "#8B5CF6", "#06B6D4", "#F97316", "#84CC16", "#E879F9", "#14B8A6",
+]
+
+
+def _assign_batch_colors(products: list[dict]) -> list[str]:
+    """
+    For a batch of products, extract colors and ensure no two use the same.
+    Returns list of hex colors in the same order as products.
+    """
+    import requests as _req
+    import tempfile as _tmp
+
+    colors = []
+    for p in products:
+        thumb_url = (p.get("thumbnail") or {}).get("url")
+        color = None
+        if thumb_url:
+            try:
+                r = _req.get(thumb_url, timeout=8)
+                if r.status_code == 200:
+                    with _tmp.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
+                        f.write(r.content)
+                        tmp_path = f.name
+                    color, _ = extract_dominant_color(tmp_path)
+                    os.unlink(tmp_path)
+            except Exception:
+                pass
+        colors.append(color or "#6366F1")
+
+    # Diversify: if a color appears more than once, replace duplicates
+    used = set()
+    palette = [c for c in _VIBRANT_PALETTE]  # copy
+    result = []
+    for color in colors:
+        if color not in used:
+            used.add(color)
+            result.append(color)
+        else:
+            # Pick next unused palette color
+            replacement = next((c for c in palette if c not in used), palette[len(result) % len(palette)])
+            used.add(replacement)
+            result.append(replacement)
+    return result
+
+
 def slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30]
 
@@ -612,7 +660,7 @@ def run():
     print(f"📝 script.md + copy.md saved")
 
 
-def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tuple[str, str]:
+def run_for_product(product: dict, rank: int = 0, keep_files: bool = True, force_color: str | None = None) -> tuple[str, str]:
     """
     Run the full pipeline for a specific product.
     rank: 1-6 position on PH (used for hook selection). 0 = unknown.
@@ -633,7 +681,12 @@ def run_for_product(product: dict, rank: int = 0, keep_files: bool = True) -> tu
     # 1. Scrape
     scraped = scrape(product["website"], out_dir)
     thumb_path = _download_thumbnail(product, out_dir)
-    if thumb_path and os.path.exists(thumb_path):
+    if force_color:
+        # Use the pre-assigned unique color for this batch
+        primary = force_color
+        secondary = scraped.get("secondary_color", "#A855F7")
+        scraped["accent_color"] = primary
+    elif thumb_path and os.path.exists(thumb_path):
         primary, secondary = extract_dominant_color(thumb_path)
         scraped["accent_color"] = primary
         scraped["secondary_color"] = secondary
