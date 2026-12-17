@@ -28,10 +28,10 @@ jobs:
       - name: Remotion renders a frame
         run: |
           mkdir -p render && chmod 777 render
-          docker run --rm -v "$PWD/render:/render" flaws:ci sh -c "cd flaws-remotion && npx remotion versions && for f in 0 450; do npx remotion still src/index.ts VideoComposition /render/frame-\$f.png --frame=\$f --log=error || exit 1; done"
+          docker run --rm -v "$PWD/render:/render" flaws:ci sh -c "cd flaws-remotion && npx remotion versions && for f in 45 120 200; do npx remotion still src/index.ts VideoComposition /render/frame-\$f.png --frame=\$f --props=/app/tests/remotion_props.json --log=error || exit 1; done"
           docker run --rm -v "$PWD/render:/render" flaws:ci python -c "
           from PIL import Image, ImageStat
-          for f in (0, 450):
+          for f in (45, 120, 200):
               im = Image.open(f'/render/frame-{f}.png').convert('RGB')
               print(f'frame {f}: {im.size}, mean RGB', [round(x) for x in ImageStat.Stat(im).mean])
           "
