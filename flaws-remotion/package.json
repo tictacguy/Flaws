@@ -11,24 +11,33 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
-    "@giphy/js-fetch-api": "^5.8.0",
-    "@giphy/react-components": "^10.1.2",
-    "@remotion/animation-utils": "4.0.469",
-    "@remotion/captions": "4.0.469",
-    "@remotion/cli": "4.0.469",
-    "@remotion/google-fonts": "4.0.469",
-    "@remotion/layout-utils": "4.0.469",
-    "@remotion/media-utils": "4.0.469",
-    "@remotion/shapes": "4.0.469",
-    "@remotion/transitions": "4.0.469",
+    "@remotion/animation-utils": "4.0.550",
+    "@remotion/captions": "4.0.550",
+    "@remotion/cli": "4.0.550",
+    "@remotion/google-fonts": "4.0.550",
+    "@remotion/layout-utils": "4.0.550",
+    "@remotion/media-utils": "4.0.550",
+    "@remotion/shapes": "4.0.550",
+    "@remotion/transitions": "4.0.550",
     "lucide-react": "^1.17.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
-    "remotion": "4.0.469"
+    "remotion": "4.0.550"
   },
   "devDependencies": {
     "@types/react": "^19.2.15",
     "@types/react-dom": "^19.2.3",
     "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "@remotion/cli": {
+      "semver": "7.8.6"
+    },
+    "@remotion/studio": {
+      "semver": "7.8.6"
+    },
+    "@remotion/studio-server": {
+      "semver": "7.8.6"
+    }
   }
 }
