@@ -53,3 +53,5 @@ env/
 *.wav
 flaws-remotion/src/FeatureInfographic.tsx.bak
 flaws-remotion/public
+.env*
+!.env.example
