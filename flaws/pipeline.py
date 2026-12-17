@@ -19,6 +19,7 @@ from voiceover import generate_voiceover, get_voiceover_duration
 from meme_fetcher import fetch_intro_meme
 from media_fetcher import fetch_meme_media
 from color_extractor import extract_dominant_color
+from net import MAX_IMAGE_BYTES, fetch_limited
 from sfx import download_outro_sfx
 from bedrock import invoke_text
 
@@ -119,7 +120,6 @@ def _assign_batch_colors(products: list[dict]) -> list[str]:
     For a batch of products, extract colors and ensure no two use the same.
     Returns list of hex colors in the same order as products.
     """
-    import requests as _req
     import tempfile as _tmp
 
     colors = []
@@ -128,10 +128,10 @@ def _assign_batch_colors(products: list[dict]) -> list[str]:
         color = None
         if thumb_url:
             try:
-                r = _req.get(thumb_url, timeout=8)
+                r, content = fetch_limited(thumb_url, MAX_IMAGE_BYTES, 8)
                 if r.status_code == 200:
                     with _tmp.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
-                        f.write(r.content)
+                        f.write(content)
                         tmp_path = f.name
                     color, _ = extract_dominant_color(tmp_path)
                     os.unlink(tmp_path)
@@ -160,18 +160,17 @@ def slugify(name: str) -> str:
 
 
 def _download_thumbnail(product: dict, out_dir: str) -> str | None:
-    import requests
     thumbnail = product.get("thumbnail") or {}
     url = thumbnail.get("url")
     if not url:
         return None
     try:
-        r = requests.get(url, timeout=10)
+        r, content = fetch_limited(url, MAX_IMAGE_BYTES, 10)
         r.raise_for_status()
         path = os.path.join(out_dir, "assets", "thumbnail.jpg")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "wb") as f:
-            f.write(r.content)
+            f.write(content)
         os.makedirs(REMOTION_PUBLIC, exist_ok=True)
         shutil.copy2(path, os.path.join(REMOTION_PUBLIC, "thumbnail.jpg"))
         return path
@@ -283,8 +282,6 @@ def _download_ph_assets(product: dict, out_dir: str) -> dict:
     Download PH media assets. All media from PH API are images (video type is also a JPEG thumbnail).
     Returns dict with images: list of local paths.
     """
-    import requests as _req
-
     media = product.get("media") or []
     os.makedirs(os.path.join(out_dir, "assets"), exist_ok=True)
 
@@ -294,13 +291,13 @@ def _download_ph_assets(product: dict, out_dir: str) -> dict:
         # PH API: type="video" is actually a JPEG thumbnail, not a real video
         # All media are images — download them all
         try:
-            r = _req.get(url, timeout=10)
-            if r.status_code == 200 and len(r.content) > 5000:
+            r, content = fetch_limited(url, MAX_IMAGE_BYTES, 10)
+            if r.status_code == 200 and len(content) > 5000:
                 ct = r.headers.get("content-type", "")
                 ext = ".jpg" if "jpeg" in ct or url.lower().rstrip("?auto=format").endswith((".jpg", ".jpeg")) else ".png"
                 path = os.path.join(out_dir, "assets", f"ph_img_{i}{ext}")
                 with open(path, "wb") as f:
-                    f.write(r.content)
+                    f.write(content)
                 images.append(path)
         except Exception:
             continue
@@ -310,11 +307,11 @@ def _download_ph_assets(product: dict, out_dir: str) -> dict:
         thumb_url = (product.get("thumbnail") or {}).get("url")
         if thumb_url:
             try:
-                r = _req.get(thumb_url, timeout=10)
+                r, content = fetch_limited(thumb_url, MAX_IMAGE_BYTES, 10)
                 if r.status_code == 200:
                     path = os.path.join(out_dir, "assets", "ph_thumb.jpg")
                     with open(path, "wb") as f:
-                        f.write(r.content)
+                        f.write(content)
                     images.append(path)
             except Exception:
                 pass

@@ -2,15 +2,18 @@ import os
 import re
 import requests
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
+
+from net import MAX_IMAGE_BYTES, MAX_PAGE_BYTES, fetch_limited
 
 HEADERS = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"}
 
 
 def resolve_url(url: str) -> str:
     try:
-        r = requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True)
-        return r.url
+        # stream=True: only the final URL is needed, not the body.
+        with requests.get(url, headers=HEADERS, timeout=10, allow_redirects=True, stream=True) as r:
+            return r.url
     except Exception:
         return url
 
@@ -70,8 +73,8 @@ def scrape(url: str, output_dir: str) -> dict:
     url = resolve_url(url)
     os.makedirs(output_dir, exist_ok=True)
 
-    resp = requests.get(url, headers=HEADERS, timeout=15)
-    soup = BeautifulSoup(resp.text, "html.parser")
+    _, page = fetch_limited(url, MAX_PAGE_BYTES, 15, HEADERS)
+    soup = BeautifulSoup(page, "html.parser")
 
     title = soup.title.string.strip() if soup.title else ""
     headings = [h.get_text(strip=True) for h in soup.find_all(["h1", "h2", "h3"]) if h.get_text(strip=True)]
@@ -112,8 +115,8 @@ def scrape(url: str, output_dir: str) -> dict:
             if any(x in src.lower() for x in ["logo", "icon", ".svg", "favicon"]):
                 continue
             try:
-                r = requests.get(src, headers=HEADERS, timeout=6)
-                if len(r.content) < 20000:  # skip small images
+                _, content = fetch_limited(src, MAX_IMAGE_BYTES, 6, HEADERS)
+                if len(content) < 20000:  # skip small images
                     continue
                 ext = os.path.splitext(urlparse(src).path)[-1].lower() or ".jpg"
                 if ext not in (".jpg", ".jpeg", ".png", ".webp"):
@@ -121,7 +124,7 @@ def scrape(url: str, output_dir: str) -> dict:
                 fname = f"product_{len(product_images)}{ext}"
                 fpath = os.path.join(assets_dir, fname)
                 with open(fpath, "wb") as f:
-                    f.write(r.content)
+                    f.write(content)
                 product_images.append(fpath)
                 if len(product_images) >= 5:
                     break

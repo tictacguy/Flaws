@@ -1,6 +1,18 @@
 import os
-from PIL import Image
 import colorsys
+
+from PIL import Image, UnidentifiedImageError
+
+from net import MAX_IMAGE_BYTES
+
+# Images here come from third-party sites. Only the common web formats are
+# decoded, and anything bigger than about 5000 x 5000 is refused before
+# decoding, so a crafted file can't reach the rarer decoders or fill memory.
+ALLOWED_FORMATS = ["JPEG", "PNG", "WEBP", "GIF"]
+MAX_PIXELS = 25_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+
+DEFAULT_COLORS = ("#6366F1", "#A855F7")
 
 
 def extract_dominant_color(image_path: str) -> tuple[str, str]:
@@ -9,7 +21,14 @@ def extract_dominant_color(image_path: str) -> tuple[str, str]:
     Returns (primary_hex, secondary_hex).
     """
     try:
-        img = Image.open(image_path).convert("RGB").resize((80, 80))
+        if os.path.getsize(image_path) > MAX_IMAGE_BYTES:
+            print(f"   ⚠️  Image skipped, file too large: {image_path}")
+            return DEFAULT_COLORS
+        with Image.open(image_path, formats=ALLOWED_FORMATS) as src:
+            if src.width * src.height > MAX_PIXELS:
+                print(f"   ⚠️  Image skipped, {src.width}x{src.height} is too large: {image_path}")
+                return DEFAULT_COLORS
+            img = src.convert("RGB").resize((80, 80))
         pixels = list(img.getdata())
 
         # Filter out near-white, near-black, and near-grey pixels
@@ -21,7 +40,7 @@ def extract_dominant_color(image_path: str) -> tuple[str, str]:
                 filtered.append((r, g, b))
 
         if not filtered:
-            return "#6366F1", "#A855F7"
+            return DEFAULT_COLORS
 
         # Cluster into 2 dominant colors by averaging
         filtered.sort(key=lambda p: colorsys.rgb_to_hsv(p[0]/255, p[1]/255, p[2]/255)[0])
@@ -34,8 +53,12 @@ def extract_dominant_color(image_path: str) -> tuple[str, str]:
             return _to_hex(c1), _to_hex(c2)
         return _to_hex(c2), _to_hex(c1)
 
-    except Exception:
-        return "#6366F1", "#A855F7"
+    except (UnidentifiedImageError, Image.DecompressionBombError) as e:
+        print(f"   ⚠️  Image skipped: {e}")
+        return DEFAULT_COLORS
+    except Exception as e:
+        print(f"   ⚠️  Color extraction failed: {e}")
+        return DEFAULT_COLORS
 
 
 def _saturation(r: int, g: int, b: int) -> float:
