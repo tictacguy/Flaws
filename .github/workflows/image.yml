@@ -25,5 +25,9 @@ jobs:
         run: docker run --rm flaws:ci python -m unittest discover -s tests -v
       - name: No Ghostscript in the image
         run: docker run --rm flaws:ci sh -c 'if command -v gs; then echo "gs is installed"; exit 1; fi; echo "gs not found"'
+      - name: Remotion renders a frame
+        run: >
+          docker run --rm flaws:ci sh -c
+          "cd flaws-remotion && npx remotion still src/index.ts VideoComposition /tmp/frame.png --frame=0 --log=error && test -s /tmp/frame.png && npx remotion versions"
       - name: Versions
         run: docker run --rm flaws:ci python -c "import PIL, requests; print('Pillow', PIL.__version__, 'requests', requests.__version__)"
