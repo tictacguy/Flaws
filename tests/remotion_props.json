@@ -1,0 +1,22 @@
+{
+  "src": "",
+  "captions": [
+    {"text": "Meet Lantern", "startMs": 0, "endMs": 1500, "timestampMs": 0, "confidence": 1},
+    {"text": " the tiny static site tool", "startMs": 1500, "endMs": 3000, "timestampMs": 1500, "confidence": 1}
+  ],
+  "productName": "Lantern",
+  "tagline": "Static sites without the setup",
+  "primaryColor": "#2e8b6d",
+  "secondaryColor": "#37597b",
+  "durationInFrames": 300,
+  "scenes": [
+    {"id": "s1", "type": "intro", "duration_s": 3, "caption": "Meet Lantern"},
+    {"id": "s2", "type": "feature", "duration_s": 3, "text_overlay": "ZERO CONFIG", "caption": "Write markdown, get a site", "icon": "Rocket"},
+    {"id": "s3", "type": "feature", "duration_s": 4, "text_overlay": "FAST BUILDS", "caption": "Rebuilds in milliseconds", "icon": "Zap"}
+  ],
+  "thumbnailUrl": "",
+  "sfxUrl": "",
+  "signoffUrl": "",
+  "isProductOfDay": true,
+  "faahMoments": []
+}
