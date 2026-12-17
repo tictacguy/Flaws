@@ -15,7 +15,7 @@
     "@giphy/react-components": "^10.1.2",
     "@remotion/animation-utils": "4.0.469",
     "@remotion/captions": "4.0.469",
-    "@remotion/cli": "4.0.469",
+    "@remotion/cli": "4.0.550",
     "@remotion/google-fonts": "4.0.469",
     "@remotion/layout-utils": "4.0.469",
     "@remotion/media-utils": "4.0.469",
