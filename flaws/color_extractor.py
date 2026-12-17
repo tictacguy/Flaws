@@ -29,7 +29,7 @@ def extract_dominant_color(image_path: str) -> tuple[str, str]:
                 print(f"   ⚠️  Image skipped, {src.width}x{src.height} is too large: {image_path}")
                 return DEFAULT_COLORS
             img = src.convert("RGB").resize((80, 80))
-        pixels = list(img.getdata())
+        pixels = list(img.get_flattened_data())
 
         # Filter out near-white, near-black, and near-grey pixels
         filtered = []
