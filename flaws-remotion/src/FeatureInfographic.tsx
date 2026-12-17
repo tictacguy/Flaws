@@ -448,7 +448,7 @@ const Template5: React.FC<FeatureProps> = ({ textOverlay, caption, primaryColor,
         opacity: beforeEnter, boxShadow: "0 16px 50px rgba(220,38,38,0.12)",
       }}>
         <div style={{ fontFamily: DISPLAY_FONT, fontSize: 20, fontWeight: 700, color: "#f87171",
-          textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 12 }}>\u274c Before</div>
+          textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 12 }}>❌ Before</div>
         <div style={{ fontFamily: BODY_FONT, fontSize: 36, color: "rgba(255,200,200,0.88)", lineHeight: 1.45 }}>{beforeText}</div>
       </div>
 
@@ -460,7 +460,7 @@ const Template5: React.FC<FeatureProps> = ({ textOverlay, caption, primaryColor,
         opacity: afterEnter, boxShadow: `0 16px 50px ${primaryColor}18`,
       }}>
         <div style={{ fontFamily: DISPLAY_FONT, fontSize: 20, fontWeight: 700, color: primaryColor,
-          textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 12 }}>\u2705 After</div>
+          textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 12 }}>✅ After</div>
         <div style={{ fontFamily: BODY_FONT, fontSize: 36, color: "rgba(255,255,255,0.88)", lineHeight: 1.45 }}>{afterText}</div>
       </div>
     </AbsoluteFill>
