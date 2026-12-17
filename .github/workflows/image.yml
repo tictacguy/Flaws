@@ -26,8 +26,19 @@ jobs:
       - name: No Ghostscript in the image
         run: docker run --rm flaws:ci sh -c 'if command -v gs; then echo "gs is installed"; exit 1; fi; echo "gs not found"'
       - name: Remotion renders a frame
-        run: >
-          docker run --rm flaws:ci sh -c
-          "cd flaws-remotion && npx remotion still src/index.ts VideoComposition /tmp/frame.png --frame=0 --log=error && test -s /tmp/frame.png && npx remotion versions"
+        run: |
+          mkdir -p render && chmod 777 render
+          docker run --rm -v "$PWD/render:/render" flaws:ci sh -c "cd flaws-remotion && npx remotion versions && for f in 0 450; do npx remotion still src/index.ts VideoComposition /render/frame-\$f.png --frame=\$f --log=error || exit 1; done"
+          docker run --rm -v "$PWD/render:/render" flaws:ci python -c "
+          from PIL import Image, ImageStat
+          for f in (0, 450):
+              im = Image.open(f'/render/frame-{f}.png').convert('RGB')
+              print(f'frame {f}: {im.size}, mean RGB', [round(x) for x in ImageStat.Stat(im).mean])
+          "
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remotion-frames
+          path: render/
+          retention-days: 14
       - name: Versions
         run: docker run --rm flaws:ci python -c "import PIL, requests; print('Pillow', PIL.__version__, 'requests', requests.__version__)"
